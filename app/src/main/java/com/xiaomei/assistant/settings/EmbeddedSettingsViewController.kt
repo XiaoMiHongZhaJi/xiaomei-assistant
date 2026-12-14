@@ -340,11 +340,32 @@ internal class EmbeddedSettingsViewController(
 
   private fun renderMemoryPage(adapter: SettingsListAdapter) {
     scope.launch {
+      val config = withContext(Dispatchers.IO) {
+        runCatching { runtime.configRepository.snapshot() }.getOrDefault(LlmConfig())
+      }
+      latestLlmConfig = config
       val memories = withContext(Dispatchers.IO) {
         runCatching { runtime.memoryRepository.enabledSnapshot(100) }.getOrDefault(emptyList())
       }
       val items = ArrayList<SettingsListItem>()
       items.add(SpacerItem(8))
+      items.add(
+        TextListItem(
+          title = "记忆维护总开关",
+          summary = if (config.memoryEnabled) {
+            "已开启，对话结束后自动抽取并更新记忆"
+          } else {
+            "已关闭，不进行记忆维护"
+          },
+          hasSwitch = true,
+          checked = config.memoryEnabled,
+          divider = false
+        ) {
+          saveMemoryConfig(config.copy(memoryEnabled = !config.memoryEnabled)) {
+            renderMemoryPage(adapter)
+          }
+        }
+      )
       items.add(HeaderItem("操作"))
       items.add(
         TextListItem("新增记忆", "手动写入长期偏好或事实", divider = false) {
@@ -1233,6 +1254,23 @@ internal class EmbeddedSettingsViewController(
     }
   }
 
+  private fun saveMemoryConfig(config: LlmConfig, onChanged: () -> Unit) {
+    latestLlmConfig = config
+    scope.launch {
+      val success = saveConfigBlocking(config)
+      Toast.makeText(
+        context,
+        if (success) {
+          if (config.memoryEnabled) "记忆维护已开启" else "记忆维护已关闭"
+        } else {
+          "记忆设置保存失败"
+        },
+        Toast.LENGTH_SHORT
+      ).show()
+      onChanged()
+    }
+  }
+
   private fun ruleMode(rule: AivsAsrBlacklistRule): String {
     return if (rule.regex) {
       if (rule.contains) "正则包含" else "正则全匹配"
@@ -1326,6 +1364,7 @@ internal class EmbeddedSettingsViewController(
       "started" -> "进行中"
       "success" -> "完成 ${diagnostics.memoryActionCount} 项"
       "skipped" -> "无变更"
+      "disabled" -> "已关闭"
       "failed" -> diagnostics.memoryError.ifBlank { "失败" }
       else -> "未开始"
     }

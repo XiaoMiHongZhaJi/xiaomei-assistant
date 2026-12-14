@@ -18,7 +18,8 @@ data class LlmConfig(
   val asrBlacklistEnabled: Boolean = false,
   val asrBlacklistRules: List<AivsAsrBlacklistRule> = emptyList(),
   val customCommandEnabled: Boolean = true,
-  val customCommandRules: List<CustomCommandRule> = emptyList()
+  val customCommandRules: List<CustomCommandRule> = emptyList(),
+  val memoryEnabled: Boolean = false
 )
 
 @SuppressLint("UnsafeOptInUsageError")

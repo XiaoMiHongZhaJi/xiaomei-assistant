@@ -47,6 +47,7 @@ class AppConfigRepository(
     const val asrBlacklistRulesName = "aivs.asrBlacklist.rules"
     const val customCommandEnabledName = "aivs.customCommand.enabled"
     const val customCommandRulesName = "aivs.customCommand.rules"
+    const val memoryEnabledName = "memory.enabled"
     const val hostOverrideEnabledName = "llm.hostOverrideEnabled"
     const val updatedAtName = "llm.updatedAt"
   }
@@ -64,6 +65,7 @@ class AppConfigRepository(
     val asrBlacklistRules = stringPreferencesKey(KeyNames.asrBlacklistRulesName)
     val customCommandEnabled = booleanPreferencesKey(KeyNames.customCommandEnabledName)
     val customCommandRules = stringPreferencesKey(KeyNames.customCommandRulesName)
+    val memoryEnabled = booleanPreferencesKey(KeyNames.memoryEnabledName)
   }
 
   val config: StateFlow<LlmConfig> = context.configStore.data
@@ -164,6 +166,7 @@ class AppConfigRepository(
         prefs[Keys.asrBlacklistRules] = encodeAsrBlacklistRules(config.asrBlacklistRules)
         prefs[Keys.customCommandEnabled] = config.customCommandEnabled
         prefs[Keys.customCommandRules] = encodeCustomCommandRules(config.customCommandRules)
+        prefs[Keys.memoryEnabled] = config.memoryEnabled
       }
     }
 
@@ -251,6 +254,7 @@ class AppConfigRepository(
         .putString(KeyNames.asrBlacklistRulesName, encodeAsrBlacklistRules(config.asrBlacklistRules))
         .putBoolean(KeyNames.customCommandEnabledName, config.customCommandEnabled)
         .putString(KeyNames.customCommandRulesName, encodeCustomCommandRules(config.customCommandRules))
+        .putBoolean(KeyNames.memoryEnabledName, config.memoryEnabled)
         .putLong(KeyNames.updatedAtName, System.currentTimeMillis())
     }
 
@@ -277,7 +281,8 @@ class AppConfigRepository(
         asrBlacklistEnabled = prefs[Keys.asrBlacklistEnabled] ?: LlmConfig().asrBlacklistEnabled,
         asrBlacklistRules = decodeAsrBlacklistRules(prefs[Keys.asrBlacklistRules]),
         customCommandEnabled = prefs[Keys.customCommandEnabled] ?: LlmConfig().customCommandEnabled,
-        customCommandRules = decodeCustomCommandRules(prefs[Keys.customCommandRules])
+        customCommandRules = decodeCustomCommandRules(prefs[Keys.customCommandRules]),
+        memoryEnabled = prefs[Keys.memoryEnabled] ?: LlmConfig().memoryEnabled
       )
     }
 
@@ -298,7 +303,8 @@ class AppConfigRepository(
         asrBlacklistEnabled = prefs.getBoolean(KeyNames.asrBlacklistEnabledName, defaults.asrBlacklistEnabled),
         asrBlacklistRules = decodeAsrBlacklistRules(prefs.getString(KeyNames.asrBlacklistRulesName, null)),
         customCommandEnabled = prefs.getBoolean(KeyNames.customCommandEnabledName, defaults.customCommandEnabled),
-        customCommandRules = decodeCustomCommandRules(prefs.getString(KeyNames.customCommandRulesName, null))
+        customCommandRules = decodeCustomCommandRules(prefs.getString(KeyNames.customCommandRulesName, null)),
+        memoryEnabled = prefs.getBoolean(KeyNames.memoryEnabledName, defaults.memoryEnabled)
       )
     }
 
@@ -354,7 +360,8 @@ class AppConfigRepository(
         prefs.contains(KeyNames.asrBlacklistEnabledName) ||
         prefs.contains(KeyNames.asrBlacklistRulesName) ||
         prefs.contains(KeyNames.customCommandEnabledName) ||
-        prefs.contains(KeyNames.customCommandRulesName)
+        prefs.contains(KeyNames.customCommandRulesName) ||
+        prefs.contains(KeyNames.memoryEnabledName)
     }
 
     private fun writeRemoteConfigFromHost(config: LlmConfig): Boolean {

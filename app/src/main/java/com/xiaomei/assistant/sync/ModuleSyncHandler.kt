@@ -51,12 +51,22 @@ internal object ModuleSyncHandler {
 
       ModuleSyncContract.actionUpsertMemoryRecord -> {
         val record = json.decodeFromString(MemoryRecord.serializer(), payload)
-        runtimeContainer(appContext).memoryRepository.upsert(record)
+        val runtime = runtimeContainer(appContext)
+        if (isMemoryMaintenanceEnabled(runtime)) {
+          runtime.memoryRepository.upsert(record)
+        } else {
+          Log.i("XiaoMeiHook", "ModuleSyncHandler skipped memory record because memory maintenance is disabled")
+        }
       }
 
       ModuleSyncContract.actionApplyMemoryToolActions -> {
         val actions = json.decodeFromString(MemoryToolActionsPayload.serializer(), payload)
-        runtimeContainer(appContext).memoryRepository.applyToolActions(actions.actions, actions.sourceSessionId)
+        val runtime = runtimeContainer(appContext)
+        if (isMemoryMaintenanceEnabled(runtime)) {
+          runtime.memoryRepository.applyToolActions(actions.actions, actions.sourceSessionId)
+        } else {
+          Log.i("XiaoMeiHook", "ModuleSyncHandler skipped memory tool actions because memory maintenance is disabled")
+        }
       }
 
       ModuleSyncContract.actionSaveLlmConfig -> {
@@ -95,5 +105,9 @@ internal object ModuleSyncHandler {
 
   private fun runtimeContainer(context: Context): RuntimeContainer {
     return (context.applicationContext as? XiaoMeiApplication)?.container ?: RuntimeContainer(context)
+  }
+
+  private suspend fun isMemoryMaintenanceEnabled(runtime: RuntimeContainer): Boolean {
+    return runCatching { runtime.configRepository.snapshot().memoryEnabled }.getOrDefault(false)
   }
 }

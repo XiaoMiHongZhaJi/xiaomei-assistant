@@ -5,6 +5,7 @@ import com.xiaomei.assistant.model.AivsAsrBlacklistMatcher
 import com.xiaomei.assistant.model.AivsAsrBlacklistRule
 import com.xiaomei.assistant.model.CustomCommandExecutor
 import com.xiaomei.assistant.model.CustomCommandMatcher
+import com.xiaomei.assistant.model.LlmConfig
 import com.xiaomei.assistant.status.AivsDebugSnapshotStore
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
@@ -1522,9 +1523,14 @@ class AivsRuntimeHook : HostHook {
     sourceSessionId: String
   ) {
     container.appScope.launch {
+      val config = runCatching { container.configRepository.snapshot() }.getOrDefault(LlmConfig())
+      if (!config.memoryEnabled) {
+        AivsDebugSnapshotStore.reportMemoryMaintenance(state.did, state.sessionId, "disabled")
+        HookLog.i("AIVS memory maintenance disabled did=${state.did} sessionId=${state.sessionId}")
+        return@launch
+      }
       AivsDebugSnapshotStore.reportMemoryMaintenance(state.did, state.sessionId, "started")
       val result = runCatching {
-        val config = container.configRepository.snapshot()
         val existing = container.memoryRepository.enabledSnapshot(MEMORY_LIMIT)
         val actions = withTimeoutOrNull(MEMORY_TIMEOUT_MS) {
           container.llmClient.extractMemoryActions(

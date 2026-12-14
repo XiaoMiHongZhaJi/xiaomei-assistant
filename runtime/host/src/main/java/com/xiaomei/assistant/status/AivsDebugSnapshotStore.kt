@@ -250,6 +250,7 @@ object AivsDebugSnapshotStore {
           "started" -> "记忆维护开始"
           "success" -> "记忆维护完成"
           "skipped" -> "记忆维护跳过"
+          "disabled" -> "记忆维护已关闭"
           else -> "记忆维护失败"
         },
         lastMemoryUpdateTimeMillis = System.currentTimeMillis(),
