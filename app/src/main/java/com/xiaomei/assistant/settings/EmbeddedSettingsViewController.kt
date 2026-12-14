@@ -449,7 +449,7 @@ internal class EmbeddedSettingsViewController(
               title = rule.name.ifBlank {
                 rule.pattern
               },
-              summary = customCommandRuleSummary(rule),
+              summary = customCommandRuleSummary(rule, true),
               value = if (rule.enabled) {
                 "启用"
               } else {
@@ -731,9 +731,7 @@ internal class EmbeddedSettingsViewController(
       .show()
   }
 
-  private fun customCommandRuleSummary(
-    rule: CustomCommandRule
-  ): String {
+  private fun customCommandRuleSummary(rule: CustomCommandRule, showPattern: Boolean = false): String {
     return buildString {
 
       append(
@@ -752,13 +750,9 @@ internal class EmbeddedSettingsViewController(
         }
       )
 
-      if (rule.command.isNotBlank()) {
+      if (showPattern && rule.pattern.isNotBlank()) {
         append(" · ")
-        append(
-          rule.command
-            .replace("\n", " ")
-            .take(100)
-        )
+        append(rule.pattern)
       }
     }
   }

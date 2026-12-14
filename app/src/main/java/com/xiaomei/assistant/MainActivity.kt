@@ -241,6 +241,6 @@ class MainActivity : AppCompatActivity() {
   }
 
   private companion object {
-    const val PROJECT_HOME_URL = "https://github.com/2186056836/xiaomei-assistant"
+    const val PROJECT_HOME_URL = "https://github.com/XiaoMiHongZhaJi/xiaomei-assistant"
   }
 }

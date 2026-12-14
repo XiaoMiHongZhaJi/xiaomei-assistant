@@ -416,9 +416,9 @@ class CustomCommandFragment : BaseRootLayoutFragment() {
     return buildString {
       append(ruleMode(rule))
 
-      if (rule.command.isNotBlank()) {
+      if (rule.pattern.isNotBlank()) {
         append(" · ")
-        append(rule.command)
+        append(rule.pattern)
       }
     }
   }
