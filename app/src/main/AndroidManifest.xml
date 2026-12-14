@@ -43,11 +43,6 @@
       android:exported="false"
       android:theme="@style/Theme.XiaoMei" />
 
-    <activity
-      android:name=".settings.SettingsUiFragmentHostActivity"
-      android:exported="true"
-      android:theme="@style/Theme.XiaoMei.ModuleUi" />
-
     <service
       android:name=".sync.ModuleSyncService"
       android:exported="true" />
