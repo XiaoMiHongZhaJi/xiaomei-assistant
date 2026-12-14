@@ -71,7 +71,7 @@ class OpenAiCompatClientTest {
   }
 
   @Test
-  fun `gemini chat request uses max completion tokens field`() {
+  fun `gemini chat request uses max tokens field`() {
     val request = client.buildRequest(
       config = LlmConfig(
         provider = LlmProvider.GEMINI,
@@ -82,8 +82,8 @@ class OpenAiCompatClientTest {
       userMessage = "你好"
     )
 
-    assertThat(request.maxTokens).isNull()
-    assertThat(request.maxCompletionTokens).isEqualTo(256)
+    assertThat(request.maxTokens).isEqualTo(256)
+    assertThat(request.maxCompletionTokens).isNull()
   }
 
   @Test
