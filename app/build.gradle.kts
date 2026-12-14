@@ -1,7 +1,22 @@
-﻿plugins {
+﻿import java.util.Properties
+
+plugins {
   id("com.android.application")
   kotlin("android")
 }
+
+val localProps = Properties().apply {
+  val f = rootProject.file("local.properties")
+  if (f.exists()) {
+    f.inputStream().use {
+       load(it)
+    }
+  }
+}
+
+fun localProp(key: String): String =
+  localProps.getProperty(key)
+?: throw GradleException("缺少配置项 $ key，请在 local.properties 中填写")
 
 android {
   namespace = "com.xiaomei.assistant"
@@ -20,15 +35,26 @@ android {
     }
   }
 
+  signingConfigs {
+    create("release") {
+      storeFile = file(localProp("signing.storeFile"))
+      storePassword = localProp("signing.storePassword")
+      keyAlias = localProp("signing.keyAlias")
+      keyPassword = localProp("signing.keyPassword")
+    }
+  }
+
   buildTypes {
     debug {
-      isMinifyEnabled = true
+      signingConfig = signingConfigs.getByName("release")
+      isMinifyEnabled = false
       proguardFiles(
         getDefaultProguardFile("proguard-android-optimize.txt"),
         "proguard-rules.pro"
       )
     }
     release {
+      signingConfig = signingConfigs.getByName("release")
       isMinifyEnabled = true
       proguardFiles(
         getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -54,9 +80,10 @@ android {
     resources {
       excludes += "/META-INF/{AL2.0,LGPL2.1}"
     }
+    dex {
+        useLegacyPackaging = true
+    }
   }
-
-  packagingOptions.dex.useLegacyPackaging = true
 
   testOptions {
     unitTests.isIncludeAndroidResources = true
@@ -81,5 +108,11 @@ dependencies {
   testImplementation("junit:junit:4.13.2")
   testImplementation("com.google.truth:truth:1.4.2")
   testImplementation("com.squareup.okhttp3:okhttp:4.12.0")
+}
+
+tasks.configureEach {
+  if (name == "assembleDebug" || name == "assembleRelease") {
+    group = "apk"
+  }
 }
 
