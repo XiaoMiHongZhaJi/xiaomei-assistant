@@ -892,8 +892,14 @@ internal class EmbeddedSettingsViewController(
       scope.launch {
         bindLlmState(view, "保存中...")
         val success = saveConfigBlocking(config)
-        bindLlmState(view, if (success) "配置已保存" else "配置保存失败")
-        Toast.makeText(context, if (success) "配置已保存" else "配置保存失败", Toast.LENGTH_SHORT).show()
+        if (success) {
+          bindLlmState(view, "配置已保存")
+          Toast.makeText(context, "配置已保存", Toast.LENGTH_SHORT).show()
+        } else {
+          val message = saveFailureText("配置保存失败")
+          bindLlmState(view, message)
+          Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+        }
       }
     }
     view.findViewById<View>(R.id.action_test_config).setOnClickListener {
@@ -902,8 +908,9 @@ internal class EmbeddedSettingsViewController(
         bindLlmState(view, "保存中...")
         val saved = saveConfigBlocking(config)
         if (!saved) {
-          bindLlmState(view, "配置保存失败")
-          Toast.makeText(context, "配置保存失败", Toast.LENGTH_SHORT).show()
+          val message = saveFailureText("配置保存失败")
+          bindLlmState(view, message)
+          Toast.makeText(context, message, Toast.LENGTH_LONG).show()
           return@launch
         }
         bindLlmState(view, "测试中...")
@@ -1101,13 +1108,26 @@ internal class EmbeddedSettingsViewController(
     }
   }
 
+  /** 最近一次保存失败的真实原因，供界面直接展示，避免只能靠抓 logcat 定位。 */
+  private var lastSaveFailure: String? = null
+
   private suspend fun saveConfigBlocking(config: LlmConfig): Boolean {
     Log.w("config", "saveConfigBlocking LlmConfig: $config")
+    lastSaveFailure = null
     return withContext(NonCancellable + Dispatchers.IO) {
       runCatching {
         runtime.configRepository.save(config)
+      }.onFailure {
+        val detail = "${it.javaClass.simpleName}: ${it.message ?: "无详细信息"}"
+        lastSaveFailure = detail
+        Log.e("config", "saveConfigBlocking failed: $detail", it)
       }.isSuccess
     }
+  }
+
+  private fun saveFailureText(fallback: String): String {
+    val detail = lastSaveFailure
+    return if (detail.isNullOrBlank()) fallback else "$fallback（$detail）"
   }
 
   private fun bindConfig(root: View, config: LlmConfig) {
@@ -1249,7 +1269,11 @@ internal class EmbeddedSettingsViewController(
     latestLlmConfig = config
     scope.launch {
       val success = saveConfigBlocking(config)
-      Toast.makeText(context, if (success) "规则已保存" else "规则保存失败", Toast.LENGTH_SHORT).show()
+      Toast.makeText(
+        context,
+        if (success) "规则已保存" else saveFailureText("规则保存失败"),
+        if (success) Toast.LENGTH_SHORT else Toast.LENGTH_LONG
+      ).show()
       onChanged()
     }
   }
@@ -1263,9 +1287,9 @@ internal class EmbeddedSettingsViewController(
         if (success) {
           if (config.memoryEnabled) "记忆维护已开启" else "记忆维护已关闭"
         } else {
-          "记忆设置保存失败"
+          saveFailureText("记忆设置保存失败")
         },
-        Toast.LENGTH_SHORT
+        if (success) Toast.LENGTH_SHORT else Toast.LENGTH_LONG
       ).show()
       onChanged()
     }

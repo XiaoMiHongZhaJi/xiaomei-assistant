@@ -5,8 +5,10 @@ import android.util.Log
 import com.xiaomei.assistant.XiaoMeiApplication
 import com.xiaomei.assistant.bridge.ConversationIdPayload
 import com.xiaomei.assistant.bridge.ConversationMessagesPayload
+import com.xiaomei.assistant.bridge.LlmConfigPayload
 import com.xiaomei.assistant.bridge.MemoryToolActionsPayload
 import com.xiaomei.assistant.bridge.ModuleSyncContract
+import com.xiaomei.assistant.bridge.SyncOrigin
 import com.xiaomei.assistant.model.ConversationRecord
 import com.xiaomei.assistant.model.LlmConfig
 import com.xiaomei.assistant.model.MemoryRecord
@@ -70,8 +72,8 @@ internal object ModuleSyncHandler {
       }
 
       ModuleSyncContract.actionSaveLlmConfig -> {
-        val config = json.decodeFromString(LlmConfig.serializer(), payload)
-        runtimeContainer(appContext).configRepository.save(config)
+        val config = decodeLlmConfigPayload(payload)
+        runtimeContainer(appContext).configRepository.save(config, SyncOrigin.PEER)
       }
 
       ModuleSyncContract.actionSetActiveConversation -> {
@@ -105,6 +107,15 @@ internal object ModuleSyncHandler {
 
   private fun runtimeContainer(context: Context): RuntimeContainer {
     return (context.applicationContext as? XiaoMeiApplication)?.container ?: RuntimeContainer(context)
+  }
+
+  /** 兼容旧版对端直接发送裸配置的格式。 */
+  private fun decodeLlmConfigPayload(payload: String): LlmConfig {
+    return runCatching {
+      json.decodeFromString(LlmConfigPayload.serializer(), payload).config
+    }.getOrElse {
+      json.decodeFromString(LlmConfig.serializer(), payload)
+    }
   }
 
   private suspend fun isMemoryMaintenanceEnabled(runtime: RuntimeContainer): Boolean {

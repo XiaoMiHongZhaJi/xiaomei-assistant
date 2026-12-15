@@ -105,7 +105,7 @@ object XposedServiceRegistry {
       )
       val context = appContext ?: return
       scope.launch {
-        AppConfigRepository.syncLocalToRemote(context)
+        importHostConfiguration()
         SessionHistoryRepository.syncLocalToRemote(context)
         ConversationRepository.syncLocalToRemote(context)
         MemoryRepository.syncLocalToRemote(context)
@@ -132,6 +132,17 @@ object XposedServiceRegistry {
       ModuleRemoteStoreBridge.install(syncDelegate)
       XposedServiceHelper.registerListener(listener)
       initialized = true
+    }
+  }
+
+  private suspend fun importHostConfiguration() {
+    val service = serviceState.value ?: return
+    val context = appContext ?: return
+    runCatching {
+      val prefs = service.getRemotePreferences(AppConfigRepository.REMOTE_PREFERENCES_GROUP)
+      AppConfigRepository.importRemoteConfiguration(context, prefs)
+    }.onFailure {
+      Log.w(tag, "Remote config import failed", it)
     }
   }
 

@@ -54,6 +54,12 @@ data class ConversationIdPayload(
 )
 
 @Serializable
+data class LlmConfigPayload(
+  val config: LlmConfig,
+  val origin: String = SyncOrigin.LOCAL
+)
+
+@Serializable
 data class ConversationMessagesPayload(
   val messages: List<ConversationMessageRecord>
 )
@@ -106,11 +112,11 @@ object ModuleSyncServiceClient {
     )
   }
 
-  fun saveLlmConfig(context: Context, config: LlmConfig): Boolean {
+  fun saveLlmConfig(context: Context, config: LlmConfig, origin: String): Boolean {
     return sendPayload(
       context = context,
       action = ModuleSyncContract.actionSaveLlmConfig,
-      payload = json.encodeToString(LlmConfig.serializer(), config)
+      payload = json.encodeToString(LlmConfigPayload.serializer(), LlmConfigPayload(config, origin))
     )
   }
 
