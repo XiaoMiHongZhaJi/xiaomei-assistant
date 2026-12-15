@@ -2,15 +2,6 @@ package com.xiaomei.assistant.data
 
 import android.content.Context
 import android.content.SharedPreferences
-import androidx.datastore.core.DataStore
-import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.booleanPreferencesKey
-import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.floatPreferencesKey
-import androidx.datastore.preferences.core.intPreferencesKey
-import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
-import com.xiaomei.assistant.bridge.ModuleRemoteStoreBridge
 import com.xiaomei.assistant.bridge.ModuleSyncServiceClient
 import com.xiaomei.assistant.bridge.SyncOrigin
 import com.xiaomei.assistant.host.HostSettingsNavigation
@@ -20,34 +11,23 @@ import com.xiaomei.assistant.model.LlmApiMode
 import com.xiaomei.assistant.model.LlmConfig
 import com.xiaomei.assistant.model.LlmProvider
 import com.xiaomei.assistant.runtime.StartupInfo
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 
 /**
- * 模块独立进程（模块 App 自己的界面）使用的本地存储。
- * 宿主进程不再作为权威来源读写这份 DataStore。
- */
-private val Context.configStore: DataStore<Preferences> by preferencesDataStore(name = "xiaomei_config")
-
-/**
  * 配置存储。
  *
- * 唯一权威：宿主进程沙箱内的 [AUTHORITATIVE_PREFERENCES_NAME]，由框架的 RemotePreferences 充当跨进程镜像，
- * 模块进程的 DataStore 仅服务模块自身界面，不参与权威判定。
+ * 唯一权威：宿主进程沙箱内的 [AUTHORITATIVE_PREFERENCES_NAME]，由框架的 RemotePreferences 充当跨进程镜像。
+ * 模块 App 自身界面只展示激活状态、没有设置入口，因此模块进程不再保存任何配置副本，
+ * 只在内存里持有宿主推送过来的只读快照。
  *
  * 历史设计会同时写 host override / local cache / DataStore / 远程镜像四份，读取时再按 updatedAt 决胜，
- * 现在收敛为「权威 + 镜像」，并把宿主进程的读取改为内存状态，语音链路热路径不再触达磁盘或跨进程。
+ * 现在收敛为「宿主唯一权威 + 内存镜像」，并把宿主进程的读取改为内存状态，语音链路热路径不再触达磁盘或跨进程。
  */
 class AppConfigRepository(
-  private val context: Context,
-  appScope: CoroutineScope
+  private val context: Context
 ) {
   private object KeyNames {
     const val baseUrlName = "llm.baseUrl"
@@ -67,22 +47,6 @@ class AppConfigRepository(
     const val updatedAtName = "llm.updatedAt"
   }
 
-  private object Keys {
-    val baseUrl = stringPreferencesKey(KeyNames.baseUrlName)
-    val apiKey = stringPreferencesKey(KeyNames.apiKeyName)
-    val model = stringPreferencesKey(KeyNames.modelName)
-    val provider = stringPreferencesKey(KeyNames.providerName)
-    val apiMode = stringPreferencesKey(KeyNames.apiModeName)
-    val systemPrompt = stringPreferencesKey(KeyNames.systemPromptName)
-    val temperature = floatPreferencesKey(KeyNames.temperatureName)
-    val maxTokens = intPreferencesKey(KeyNames.maxTokensName)
-    val asrBlacklistEnabled = booleanPreferencesKey(KeyNames.asrBlacklistEnabledName)
-    val asrBlacklistRules = stringPreferencesKey(KeyNames.asrBlacklistRulesName)
-    val customCommandEnabled = booleanPreferencesKey(KeyNames.customCommandEnabledName)
-    val customCommandRules = stringPreferencesKey(KeyNames.customCommandRulesName)
-    val memoryEnabled = booleanPreferencesKey(KeyNames.memoryEnabledName)
-  }
-
   /**
    * 宿主判定不能只依赖 StartupInfo 的静态标记：模块代码在宿主进程里可能由另一个
    * ClassLoader 加载，读到的是尚未初始化的副本，会被兜底成「模块进程」，从而在宿主里
@@ -94,20 +58,22 @@ class AppConfigRepository(
   private val hostState: MutableStateFlow<LlmConfig> =
     if (inHostProcess) hostStateFor(context) else MutableStateFlow(LlmConfig())
 
+  /**
+   * 模块进程的只读配置快照。
+   *
+   * 模块 App 自身界面只展示激活状态、没有设置入口，所有配置操作都在宿主内完成，
+   * 因此配置权威只有宿主一份：这里不再落盘，来源仅有宿主推送或框架镜像，进程结束即丢弃。
+   */
+  private val moduleState: MutableStateFlow<LlmConfig> = moduleSnapshotFor(context)
+
   @Volatile
   private var recoveryAttempted = false
 
   /**
    * 宿主进程直接暴露内存权威状态，语音链路读 [StateFlow.value] 不再有 IO；
-   * 模块进程由本地 DataStore 驱动，供模块独立界面展示。
+   * 模块进程只暴露从宿主拿到的只读快照。
    */
-  val config: StateFlow<LlmConfig> = if (inHostProcess) {
-    hostState
-  } else {
-    context.configStore.data
-      .map(::mapPreferencesStatic)
-      .stateIn(appScope, SharingStarted.Eagerly, loadModuleState(context))
-  }
+  val config: StateFlow<LlmConfig> = if (inHostProcess) hostState else moduleState
 
   /**
    * @param origin 这条配置的来源，用于决定是否需要转发给对端进程，避免双向推送形成回环。
@@ -117,14 +83,14 @@ class AppConfigRepository(
       saveInHost(config, notifyModule = origin == SyncOrigin.LOCAL)
       return
     }
-    saveInModule(config, publishToHost = origin == SyncOrigin.LOCAL)
+    saveInModule()
   }
 
   suspend fun snapshot(): LlmConfig {
     if (inHostProcess) {
       return hostSnapshot()
     }
-    return readConfig(context)
+    return moduleSnapshot(config.value)
   }
 
   private fun saveInHost(config: LlmConfig, notifyModule: Boolean) {
@@ -151,16 +117,36 @@ class AppConfigRepository(
     }
   }
 
-  private suspend fun saveInModule(config: LlmConfig, publishToHost: Boolean) {
-    writeConfig(context, config)
-    writeLocalCache(context, config)
-    // 模块进程已跑在 module 包内，框架镜像的写入直接生效，宿主启动时会读取较新的那份。
-    val published = if (publishToHost) {
-      ModuleRemoteStoreBridge.writeLlmConfig(config)
-    } else {
-      false
+  /**
+   * 模块进程不再持有配置权威，也不再落盘。
+   *
+   * 模块界面只展示状态，所有修改都发生在宿主设置页，因此这里直接抛出明确错误：
+   * 调用方会看到「请到宿主内修改」，而不是静默提示成功却什么都没保存。
+   */
+  private fun saveInModule() {
+    StartupInfo.log("Config save rejected in module process; host is the only authority")
+    throw IllegalStateException("配置只能在小美助手宿主内修改")
+  }
+
+  /**
+   * 模块进程读取配置：只用宿主推送过来的内存快照，缺失时向框架镜像要一次。
+   * 全程不读本地磁盘，避免模块侧出现第二份权威。
+   */
+  private suspend fun moduleSnapshot(cached: LlmConfig): LlmConfig {
+    if (hasConfigValues(cached)) {
+      return cached
     }
-    StartupInfo.log("Config saved in module process publish=$published")
+    val fromMirror = runCatching { readRemoteConfigSnapshot()?.config }.getOrNull()
+    if (fromMirror != null) {
+      moduleState.value = fromMirror
+      return fromMirror
+    }
+    return cached
+  }
+
+  /** 宿主推送配置给模块时调用，只更新内存快照，不落盘。 */
+  fun applyHostPushedConfig(config: LlmConfig) {
+    moduleState.value = config
   }
 
   private fun hostSnapshot(): LlmConfig {
@@ -187,9 +173,18 @@ class AppConfigRepository(
     /** 同一进程内所有仓库实例共享一份权威内存状态，避免设置页与 Hook 各自持有一份而读到旧值。 */
     private val hostStates = java.util.concurrent.ConcurrentHashMap<String, MutableStateFlow<LlmConfig>>()
 
+    /** 模块进程的只读快照，同样按进程包名共享一份，保证界面各处读到一致的值。 */
+    private val moduleSnapshots = java.util.concurrent.ConcurrentHashMap<String, MutableStateFlow<LlmConfig>>()
+
     private fun hostStateFor(context: Context): MutableStateFlow<LlmConfig> {
       return hostStates.computeIfAbsent(context.packageName) {
         MutableStateFlow(loadHostState(context))
+      }
+    }
+
+    private fun moduleSnapshotFor(context: Context): MutableStateFlow<LlmConfig> {
+      return moduleSnapshots.computeIfAbsent(context.packageName) {
+        MutableStateFlow(LlmConfig())
       }
     }
 
@@ -256,30 +251,6 @@ class AppConfigRepository(
       val source: String
     )
 
-    suspend fun readConfig(context: Context): LlmConfig {
-      return context.configStore.data
-        .map(::mapPreferencesStatic)
-        .first()
-    }
-
-    suspend fun writeConfig(context: Context, config: LlmConfig) {
-      context.configStore.edit { prefs ->
-        prefs[Keys.baseUrl] = config.baseUrl.trim()
-        prefs[Keys.apiKey] = config.apiKey.trim()
-        prefs[Keys.model] = config.model.trim()
-        prefs[Keys.provider] = LlmProvider.normalize(config.provider)
-        prefs[Keys.apiMode] = LlmApiMode.normalize(config.provider, config.apiMode)
-        prefs[Keys.systemPrompt] = config.systemPrompt
-        prefs[Keys.temperature] = config.temperature
-        prefs[Keys.maxTokens] = config.maxTokens
-        prefs[Keys.asrBlacklistEnabled] = config.asrBlacklistEnabled
-        prefs[Keys.asrBlacklistRules] = encodeAsrBlacklistRules(config.asrBlacklistRules)
-        prefs[Keys.customCommandEnabled] = config.customCommandEnabled
-        prefs[Keys.customCommandRules] = encodeCustomCommandRules(config.customCommandRules)
-        prefs[Keys.memoryEnabled] = config.memoryEnabled
-      }
-    }
-
     fun writeRemotePreferences(editor: SharedPreferences.Editor, config: LlmConfig): Boolean {
       return writeSharedPreferences(editor, config)
         .commit()
@@ -310,10 +281,6 @@ class AppConfigRepository(
       }.getOrDefault(LlmConfig())
     }
 
-    private fun loadModuleState(context: Context): LlmConfig {
-      return runCatching { readLocalCache(context) }.getOrNull() ?: LlmConfig()
-    }
-
     private fun authoritativePrefs(context: Context): SharedPreferences {
       return context.getSharedPreferences(AUTHORITATIVE_PREFERENCES_NAME, Context.MODE_PRIVATE)
     }
@@ -334,19 +301,6 @@ class AppConfigRepository(
       return writeSharedPreferences(authoritativePrefs(context).edit(), config)
         .putBoolean(KeyNames.hostOverrideEnabledName, true)
         .commit()
-    }
-
-    private fun writeLocalCache(context: Context, config: LlmConfig): Boolean {
-      return writeSharedPreferences(
-        context.getSharedPreferences(LOCAL_CACHE_PREFERENCES_NAME, Context.MODE_PRIVATE).edit(),
-        config
-      )
-        .putBoolean(KeyNames.hostOverrideEnabledName, true)
-        .commit()
-    }
-
-    private fun readLocalCache(context: Context): LlmConfig? {
-      return readLocalCacheSnapshot(context)?.config
     }
 
     private fun readLocalCacheSnapshot(context: Context): ConfigSnapshot? {
@@ -394,27 +348,6 @@ class AppConfigRepository(
         .putLong(KeyNames.updatedAtName, System.currentTimeMillis())
     }
 
-    private fun mapPreferencesStatic(prefs: Preferences): LlmConfig {
-      return LlmConfig(
-        baseUrl = prefs[Keys.baseUrl] ?: LlmConfig().baseUrl,
-        apiKey = prefs[Keys.apiKey] ?: "",
-        model = prefs[Keys.model] ?: LlmConfig().model,
-        provider = LlmProvider.normalize(prefs[Keys.provider] ?: LlmConfig().provider),
-        apiMode = LlmApiMode.normalize(
-          prefs[Keys.provider] ?: LlmConfig().provider,
-          prefs[Keys.apiMode] ?: LlmConfig().apiMode
-        ),
-        systemPrompt = prefs[Keys.systemPrompt] ?: LlmConfig().systemPrompt,
-        temperature = prefs[Keys.temperature] ?: LlmConfig().temperature,
-        maxTokens = prefs[Keys.maxTokens] ?: LlmConfig().maxTokens,
-        asrBlacklistEnabled = prefs[Keys.asrBlacklistEnabled] ?: LlmConfig().asrBlacklistEnabled,
-        asrBlacklistRules = decodeAsrBlacklistRules(prefs[Keys.asrBlacklistRules]),
-        customCommandEnabled = prefs[Keys.customCommandEnabled] ?: LlmConfig().customCommandEnabled,
-        customCommandRules = decodeCustomCommandRules(prefs[Keys.customCommandRules]),
-        memoryEnabled = prefs[Keys.memoryEnabled] ?: LlmConfig().memoryEnabled
-      )
-    }
-
     private fun mapSharedPreferencesStatic(prefs: SharedPreferences): LlmConfig {
       val defaults = LlmConfig()
       return LlmConfig(
@@ -460,18 +393,20 @@ class AppConfigRepository(
     }
 
     /**
-     * 模块进程从框架镜像拉取宿主权威配置，补齐模块独立界面所需的数据。
-     * 采用「宿主为准」的单向同步，避免两端各自推送、互相覆盖。
+     * 模块进程从框架镜像读取宿主权威配置，写入内存快照供模块界面展示。
+     *
+     * 只读不落盘：模块侧不再保留第二份配置，避免出现「宿主改了、模块还是旧值」的分叉。
      */
-    suspend fun importRemoteConfiguration(context: Context, prefs: SharedPreferences): Boolean {
+    fun applyRemoteConfigurationToMemory(context: Context, prefs: SharedPreferences): Boolean {
       return runCatching {
         if (!hasConfigValues(prefs)) {
           return@runCatching false
         }
         val config = mapSharedPreferencesStatic(prefs)
-        writeConfig(context, config)
-        writeLocalCache(context, config)
-        StartupInfo.log("Config imported from host authority provider=${config.provider}")
+        moduleSnapshots.computeIfAbsent(context.packageName) {
+          MutableStateFlow(LlmConfig())
+        }.value = config
+        StartupInfo.log("Config mirrored into module memory provider=${config.provider}")
         true
       }.onFailure {
         StartupInfo.log("Config import failed: ${it.message ?: it.javaClass.simpleName}")

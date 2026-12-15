@@ -1,5 +1,6 @@
 ﻿package com.xiaomei.assistant.bridge
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
@@ -42,23 +43,27 @@ object ModuleSyncContract {
   const val actionClearConversationMessages = "clear_conversation_messages"
 }
 
+@SuppressLint("UnsafeOptInUsageError")
 @Serializable
 data class MemoryToolActionsPayload(
   val actions: List<MemoryToolAction>,
   val sourceSessionId: String = ""
 )
 
+@SuppressLint("UnsafeOptInUsageError")
 @Serializable
 data class ConversationIdPayload(
   val conversationId: String
 )
 
+@SuppressLint("UnsafeOptInUsageError")
 @Serializable
 data class LlmConfigPayload(
   val config: LlmConfig,
   val origin: String = SyncOrigin.LOCAL
 )
 
+@SuppressLint("UnsafeOptInUsageError")
 @Serializable
 data class ConversationMessagesPayload(
   val messages: List<ConversationMessageRecord>

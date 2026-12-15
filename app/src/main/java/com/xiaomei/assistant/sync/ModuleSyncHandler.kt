@@ -8,7 +8,7 @@ import com.xiaomei.assistant.bridge.ConversationMessagesPayload
 import com.xiaomei.assistant.bridge.LlmConfigPayload
 import com.xiaomei.assistant.bridge.MemoryToolActionsPayload
 import com.xiaomei.assistant.bridge.ModuleSyncContract
-import com.xiaomei.assistant.bridge.SyncOrigin
+import com.xiaomei.assistant.bridge.ModuleRemoteStoreBridge
 import com.xiaomei.assistant.model.ConversationRecord
 import com.xiaomei.assistant.model.LlmConfig
 import com.xiaomei.assistant.model.MemoryRecord
@@ -73,7 +73,14 @@ internal object ModuleSyncHandler {
 
       ModuleSyncContract.actionSaveLlmConfig -> {
         val config = decodeLlmConfigPayload(payload)
-        runtimeContainer(appContext).configRepository.save(config, SyncOrigin.PEER)
+        // 宿主是唯一权威：模块只更新只读内存快照，并把这份值写进框架镜像作为跨进程恢复备份，
+        // 不写本地磁盘，避免模块侧出现第二份可被误判为权威的副本。
+        runtimeContainer(appContext).configRepository.applyHostPushedConfig(config)
+        val mirrored = ModuleRemoteStoreBridge.writeLlmConfig(config)
+        Log.i(
+          "XiaoMeiHook",
+          "ModuleSyncHandler applied host-pushed config provider=${config.provider} mirror=$mirrored"
+        )
       }
 
       ModuleSyncContract.actionSetActiveConversation -> {

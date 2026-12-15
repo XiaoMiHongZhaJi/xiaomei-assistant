@@ -33,12 +33,6 @@ class MainViewModel(
     )
   }.stateIn(viewModelScope, SharingStarted.Eagerly, MainUiState())
 
-  fun saveConfig(config: LlmConfig) {
-    viewModelScope.launch {
-      container.configRepository.save(config)
-    }
-  }
-
   fun testLlmConnection(configOverride: LlmConfig? = null) {
     viewModelScope.launch {
       diagnostics.value = diagnostics.value.copy(

@@ -109,8 +109,7 @@ object XposedServiceRegistry {
         SessionHistoryRepository.syncLocalToRemote(context)
         ConversationRepository.syncLocalToRemote(context)
         MemoryRepository.syncLocalToRemote(context)
-      }
-    }
+      }    }
 
     override fun onServiceDied(service: XposedService) {
       if (serviceState.value == service) {
@@ -140,7 +139,7 @@ object XposedServiceRegistry {
     val context = appContext ?: return
     runCatching {
       val prefs = service.getRemotePreferences(AppConfigRepository.REMOTE_PREFERENCES_GROUP)
-      AppConfigRepository.importRemoteConfiguration(context, prefs)
+      AppConfigRepository.applyRemoteConfigurationToMemory(context, prefs)
     }.onFailure {
       Log.w(tag, "Remote config import failed", it)
     }
