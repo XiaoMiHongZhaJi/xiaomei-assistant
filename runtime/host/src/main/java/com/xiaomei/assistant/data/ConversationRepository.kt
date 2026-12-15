@@ -39,19 +39,35 @@ class ConversationRepository(
   private val appContext = context.applicationContext
   private val file = File(appContext.filesDir, REMOTE_CONVERSATIONS_FILE)
   private val legacyHistoryFile = File(appContext.filesDir, SessionHistoryRepository.REMOTE_HISTORY_FILE)
-  private val mutex = Mutex()
-  private val _state = MutableStateFlow(ConversationState())
+
+  /**
+   * 同一进程内的所有仓库实例共享同一份状态与锁。
+   *
+   * 宿主进程里至少有两个 RuntimeContainer（Hook 侧与设置页侧），它们会指向同一个
+   * assistant-conversations.json。若各自持有内存快照，语音链路就会用启动时读到的旧
+   * 快照改写文件，把设置页刚新建并切换的会话直接抹掉。这里收敛为进程内唯一实例。
+   */
+  private val shared = sharedStateFor(appContext)
+  private val mutex = shared.mutex
+  private val _state = shared.state
 
   val state: StateFlow<ConversationState> = _state.asStateFlow()
 
   init {
     appScope.launch {
       mutex.withLock {
-        val initial = readLocalState()
-        _state.value = initial
-        if (!file.exists() || initial.migratedLegacyHistory) {
-          writeLocalState(initial)
+        if (shared.initialized) {
+          return@withLock
         }
+        val initial = readLocalState()
+        // 期间可能已有其他实例写入过更新状态，这里只在仍为空时才落值。
+        if (!_state.value.hasConversationData()) {
+          _state.value = initial
+        }
+        if (!file.exists() || initial.migratedLegacyHistory) {
+          writeLocalState(_state.value)
+        }
+        shared.initialized = true
       }
     }
   }
@@ -62,10 +78,15 @@ class ConversationRepository(
       return local
     }
     val remote = readRemoteState()
-    return if (remote.hasConversationData()) {
-      mergeStates(primary = remote, secondary = local)
+    if (!remote.hasConversationData()) {
+      return local
+    }
+    // 宿主沙箱内的本地文件才是权威。远程镜像可能滞后于刚刚的新建/切换操作，
+    // 不能反过来决定当前活动会话；只有本地一条消息都没有时，才用镜像来恢复历史。
+    return if (local.messages.isEmpty() && remote.messages.isNotEmpty()) {
+      mergeStates(authority = remote, supplement = local)
     } else {
-      local
+      mergeStates(authority = local, supplement = remote)
     }
   }
 
@@ -534,49 +555,50 @@ class ConversationRepository(
     return conversations.firstOrNull { it.id == activeConversationId }
   }
 
-  private fun mergeStates(primary: ConversationState, secondary: ConversationState): ConversationState {
-    val deletedIds = (primary.deletedConversationIds + secondary.deletedConversationIds)
+  private fun mergeStates(authority: ConversationState, supplement: ConversationState): ConversationState {
+    val deletedIds = (authority.deletedConversationIds + supplement.deletedConversationIds)
       .map { it.trim() }
       .filter { it.isNotBlank() }
       .distinct()
       .take(MAX_DELETED_CONVERSATIONS)
     val deletedIdSet = deletedIds.toHashSet()
-    val cleanedPrimary = primary.withoutDeletedConversations(deletedIdSet)
-    val cleanedSecondary = secondary.withoutDeletedConversations(deletedIdSet)
-    val conversations = (cleanedPrimary.conversations + cleanedSecondary.conversations)
+    val cleanedAuthority = authority.withoutDeletedConversations(deletedIdSet)
+    val cleanedSupplement = supplement.withoutDeletedConversations(deletedIdSet)
+    val conversations = (cleanedAuthority.conversations + cleanedSupplement.conversations)
       .sortedByDescending { it.updatedAt }
       .distinctBy { it.id }
-    val messages = (cleanedPrimary.messages + cleanedSecondary.messages)
+    val messages = (cleanedAuthority.messages + cleanedSupplement.messages)
       .sortedBy { it.createdAt }
       .distinctBy { it.id }
-    val activeId = resolveMergedActiveConversationId(cleanedPrimary, cleanedSecondary)
-    val activeUpdatedAt = activeTimestampFor(cleanedPrimary, activeId)
-      .coerceAtLeast(activeTimestampFor(cleanedSecondary, activeId))
+    val activeId = resolveMergedActiveConversationId(cleanedAuthority, cleanedSupplement)
+    val activeUpdatedAt = activeTimestampFor(cleanedAuthority, activeId)
+      .coerceAtLeast(activeTimestampFor(cleanedSupplement, activeId))
     return normalizeState(
       ConversationState(
         activeConversationId = activeId,
         activeConversationUpdatedAt = activeUpdatedAt,
         conversations = conversations,
         messages = messages,
-        migratedLegacyHistory = primary.migratedLegacyHistory || secondary.migratedLegacyHistory,
+        migratedLegacyHistory = authority.migratedLegacyHistory || supplement.migratedLegacyHistory,
         deletedConversationIds = deletedIds
       )
     )
   }
 
   private fun resolveMergedActiveConversationId(
-    primary: ConversationState,
-    secondary: ConversationState
+    authority: ConversationState,
+    supplement: ConversationState
   ): String {
-    val primaryActive = primary.conversations.firstOrNull { it.id == primary.activeConversationId }
-    val secondaryActive = secondary.conversations.firstOrNull { it.id == secondary.activeConversationId }
-    val primaryUpdatedAt = activeTimestampFor(primary, primary.activeConversationId)
-    val secondaryUpdatedAt = activeTimestampFor(secondary, secondary.activeConversationId)
+    val authorityActive = authority.conversations.firstOrNull { it.id == authority.activeConversationId }
+    val supplementActive = supplement.conversations.firstOrNull { it.id == supplement.activeConversationId }
+    val authorityUpdatedAt = activeTimestampFor(authority, authority.activeConversationId)
+    val supplementUpdatedAt = activeTimestampFor(supplement, supplement.activeConversationId)
     return when {
-      primaryActive == null -> secondary.activeConversationId
-      secondaryActive == null -> primary.activeConversationId
-      secondaryUpdatedAt > primaryUpdatedAt -> secondary.activeConversationId
-      else -> primary.activeConversationId
+      authorityActive == null -> supplement.activeConversationId
+      supplementActive == null -> authority.activeConversationId
+      // 只有对端确实是更晚的一次切换时才让位，避免滞后的镜像把当前会话顶掉。
+      supplementUpdatedAt > authorityUpdatedAt -> supplement.activeConversationId
+      else -> authority.activeConversationId
     }
   }
 
@@ -627,6 +649,22 @@ class ConversationRepository(
     private const val MAX_CONVERSATIONS = 80
     private const val MAX_MESSAGES = 800
     private const val MAX_DELETED_CONVERSATIONS = 200
+
+    /** 进程内共享的状态容器：状态、锁与初始化标记必须一起共享，否则会出现两份快照互相覆盖。 */
+    private class SharedState {
+      val state = MutableStateFlow(ConversationState())
+      val mutex = Mutex()
+
+      @Volatile
+      var initialized = false
+    }
+
+    private val sharedStates =
+      java.util.concurrent.ConcurrentHashMap<String, SharedState>()
+
+    private fun sharedStateFor(context: Context): SharedState {
+      return sharedStates.computeIfAbsent(context.packageName) { SharedState() }
+    }
 
     private val json = Json {
       ignoreUnknownKeys = true
