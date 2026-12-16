@@ -85,27 +85,27 @@ internal object ModuleSyncHandler {
 
       ModuleSyncContract.actionSetActiveConversation -> {
         val data = json.decodeFromString(ConversationIdPayload.serializer(), payload)
-        runtimeContainer(appContext).conversationRepository.setActiveConversation(data.conversationId)
+        runtimeContainer(appContext).conversationRepository.applyHostPushedActiveConversation(data.conversationId)
       }
 
       ModuleSyncContract.actionUpsertConversation -> {
         val conversation = json.decodeFromString(ConversationRecord.serializer(), payload)
-        runtimeContainer(appContext).conversationRepository.upsertConversation(conversation)
+        runtimeContainer(appContext).conversationRepository.applyHostPushedConversation(conversation)
       }
 
       ModuleSyncContract.actionAppendConversationMessages -> {
         val data = json.decodeFromString(ConversationMessagesPayload.serializer(), payload)
-        runtimeContainer(appContext).conversationRepository.appendMessages(data.messages)
+        runtimeContainer(appContext).conversationRepository.applyHostPushedMessages(data.messages)
       }
 
       ModuleSyncContract.actionDeleteConversation -> {
         val data = json.decodeFromString(ConversationIdPayload.serializer(), payload)
-        runtimeContainer(appContext).conversationRepository.deleteConversation(data.conversationId)
+        runtimeContainer(appContext).conversationRepository.applyHostPushedDeletedConversation(data.conversationId)
       }
 
       ModuleSyncContract.actionClearConversationMessages -> {
         val data = json.decodeFromString(ConversationIdPayload.serializer(), payload)
-        runtimeContainer(appContext).conversationRepository.clearMessages(data.conversationId)
+        runtimeContainer(appContext).conversationRepository.applyHostPushedClearedMessages(data.conversationId)
       }
 
       else -> Log.w("XiaoMeiHook", "Unknown module sync action=$action")

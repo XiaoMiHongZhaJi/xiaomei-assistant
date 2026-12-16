@@ -8,8 +8,6 @@ object ModuleRemoteStoreBridge {
 
     fun writeSessionHistory(snapshotJson: String): Boolean
 
-    fun writeConversations(snapshotJson: String): Boolean
-
     fun writeMemory(snapshotJson: String): Boolean
   }
 
@@ -26,10 +24,6 @@ object ModuleRemoteStoreBridge {
 
   fun writeSessionHistory(snapshotJson: String): Boolean {
     return delegate?.writeSessionHistory(snapshotJson) ?: false
-  }
-
-  fun writeConversations(snapshotJson: String): Boolean {
-    return delegate?.writeConversations(snapshotJson) ?: false
   }
 
   fun writeMemory(snapshotJson: String): Boolean {

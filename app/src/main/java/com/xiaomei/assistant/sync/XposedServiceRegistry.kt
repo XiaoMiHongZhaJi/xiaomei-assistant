@@ -5,7 +5,6 @@ import android.os.ParcelFileDescriptor
 import android.util.Log
 import com.xiaomei.assistant.bridge.ModuleRemoteStoreBridge
 import com.xiaomei.assistant.data.AppConfigRepository
-import com.xiaomei.assistant.data.ConversationRepository
 import com.xiaomei.assistant.data.MemoryRepository
 import com.xiaomei.assistant.data.SessionHistoryRepository
 import com.xiaomei.assistant.model.LlmConfig
@@ -59,24 +58,6 @@ object XposedServiceRegistry {
       }.getOrDefault(false)
     }
 
-    override fun writeConversations(snapshotJson: String): Boolean {
-      val service = serviceState.value ?: return false
-      return runCatching {
-        val descriptor = service.openRemoteFile(ConversationRepository.REMOTE_CONVERSATIONS_FILE)
-        ParcelFileDescriptor.AutoCloseOutputStream(descriptor).use { output ->
-          output.channel.truncate(0)
-          output.channel.position(0)
-          output.writer(Charsets.UTF_8).use { writer ->
-            writer.write(snapshotJson)
-            writer.flush()
-          }
-        }
-        true
-      }.onFailure {
-        Log.w(tag, "Remote conversations sync failed", it)
-      }.getOrDefault(false)
-    }
-
     override fun writeMemory(snapshotJson: String): Boolean {
       val service = serviceState.value ?: return false
       return runCatching {
@@ -107,7 +88,6 @@ object XposedServiceRegistry {
       scope.launch {
         importHostConfiguration()
         SessionHistoryRepository.syncLocalToRemote(context)
-        ConversationRepository.syncLocalToRemote(context)
         MemoryRepository.syncLocalToRemote(context)
       }    }
 

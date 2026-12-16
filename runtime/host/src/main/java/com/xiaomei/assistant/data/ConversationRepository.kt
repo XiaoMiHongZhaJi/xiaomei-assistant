@@ -2,9 +2,8 @@ package com.xiaomei.assistant.data
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.os.ParcelFileDescriptor
-import com.xiaomei.assistant.bridge.ModuleRemoteStoreBridge
 import com.xiaomei.assistant.bridge.ModuleSyncServiceClient
+import com.xiaomei.assistant.host.HostSettingsNavigation
 import com.xiaomei.assistant.model.ConversationMessageRecord
 import com.xiaomei.assistant.model.ConversationMessageRole
 import com.xiaomei.assistant.model.ConversationRecord
@@ -51,6 +50,15 @@ class ConversationRepository(
   private val mutex = shared.mutex
   private val _state = shared.state
 
+  /**
+   * 会话只在宿主进程持久化。
+   *
+   * 模块进程不写 assistant-conversations.json：宿主的 filesDir 才是唯一权威，
+   * 模块侧只保留宿主推送过来的内存快照。历史上模块会根据服务绑定时的镜像还原写一份
+   * 本地文件，那既是第二份副本，也会在宿主清空后把旧数据顶回去。
+   */
+  private val persistsToDisk = isInHostProcess()
+
   val state: StateFlow<ConversationState> = _state.asStateFlow()
 
   init {
@@ -59,13 +67,17 @@ class ConversationRepository(
         if (shared.initialized) {
           return@withLock
         }
-        val initial = readLocalState()
-        // 期间可能已有其他实例写入过更新状态，这里只在仍为空时才落值。
-        if (!_state.value.hasConversationData()) {
-          _state.value = initial
-        }
-        if (!file.exists() || initial.migratedLegacyHistory) {
-          writeLocalState(_state.value)
+        if (persistsToDisk) {
+          val initial = readLocalState()
+          // 期间可能已有其他实例写入过更新状态，这里只在仍为空时才落值。
+          if (!_state.value.hasConversationData()) {
+            _state.value = initial
+          }
+          if (!file.exists() || initial.migratedLegacyHistory) {
+            writeLocalState(_state.value)
+          }
+        } else {
+          _state.value = normalizeState(_state.value)
         }
         shared.initialized = true
       }
@@ -73,25 +85,12 @@ class ConversationRepository(
   }
 
   suspend fun stateSnapshot(): ConversationState {
-    val local = mutex.withLock { currentLocalStateLocked() }
-    if (!isInHostProcess()) {
-      return local
-    }
-    val remote = readRemoteState()
-    if (!remote.hasConversationData()) {
-      return local
-    }
-    // 宿主沙箱内的本地文件才是权威。远程镜像可能滞后于刚刚的新建/切换操作，
-    // 不能反过来决定当前活动会话；只有本地一条消息都没有时，才用镜像来恢复历史。
-    return if (local.messages.isEmpty() && remote.messages.isNotEmpty()) {
-      mergeStates(authority = remote, supplement = local)
-    } else {
-      mergeStates(authority = local, supplement = remote)
-    }
+    return mutex.withLock { currentLocalStateLocked() }
   }
 
   suspend fun refreshFromStorage(): ConversationState {
     return mutex.withLock {
+      if (!persistsToDisk) return@withLock _state.value
       readLocalState().also { _state.value = it }
     }
   }
@@ -253,8 +252,112 @@ class ConversationRepository(
     }
   }
 
-  suspend fun recentMessages(limit: Int): List<ConversationMessageRecord> {
-    val snapshot = stateSnapshot()
+  /**
+   * 以下 applyHostPushedXxx 供模块进程接收宿主推送使用：只更新内存快照，
+   * 不写磁盘、也不回推宿主，避免模块侧再次产生副本。
+   */
+  suspend fun applyHostPushedActiveConversation(conversationId: String) {
+    if (conversationId.isBlank()) return
+    mutateMemoryOnly { current ->
+      if (current.conversations.none { it.id == conversationId }) {
+        normalizeState(current)
+      } else {
+        normalizeState(
+          current.copy(
+            activeConversationId = conversationId,
+            activeConversationUpdatedAt = System.currentTimeMillis()
+          )
+        )
+      }
+    }
+  }
+
+  suspend fun applyHostPushedConversation(record: ConversationRecord) {
+    if (record.id.isBlank()) return
+    val normalized = record.copy(
+      title = record.title.trim().ifBlank { DEFAULT_CONVERSATION_TITLE },
+      createdAt = record.createdAt.takeIf { it > 0L } ?: System.currentTimeMillis(),
+      updatedAt = record.updatedAt.takeIf { it > 0L } ?: System.currentTimeMillis()
+    )
+    mutateMemoryOnly { current ->
+      normalizeState(
+        current.copy(
+          conversations = listOf(normalized) + current.conversations.filterNot { it.id == normalized.id }
+        )
+      )
+    }
+  }
+
+  suspend fun applyHostPushedMessages(messages: List<ConversationMessageRecord>) {
+    val normalizedMessages = normalizeIncomingMessages(messages)
+    if (normalizedMessages.isEmpty()) return
+    mutateMemoryOnly { current -> applyMessages(normalizeState(current), normalizedMessages) }
+  }
+
+  suspend fun applyHostPushedDeletedConversation(conversationId: String) {
+    if (conversationId.isBlank()) return
+    mutateMemoryOnly { current ->
+      val conversations = current.conversations.filterNot { it.id == conversationId }
+      val messages = current.messages.filterNot { it.conversationId == conversationId }
+      val nextActive = if (current.activeConversationId == conversationId) {
+        conversations.maxByOrNull { it.updatedAt }?.id.orEmpty()
+      } else {
+        current.activeConversationId
+      }
+      normalizeState(
+        current.copy(
+          activeConversationId = nextActive,
+          conversations = conversations,
+          messages = messages,
+          deletedConversationIds = (current.deletedConversationIds + conversationId).distinct()
+        )
+      )
+    }
+  }
+
+  suspend fun applyHostPushedClearedMessages(conversationId: String) {
+    if (conversationId.isBlank()) return
+    mutateMemoryOnly { current ->
+      val now = System.currentTimeMillis()
+      normalizeState(
+        current.copy(
+          messages = current.messages.filterNot { it.conversationId == conversationId },
+          conversations = current.conversations.map { conversation ->
+            if (conversation.id == conversationId) {
+              conversation.copy(updatedAt = now, messageCount = 0, lastMessagePreview = "")
+            } else {
+              conversation
+            }
+          }
+        )
+      )
+    }
+  }
+
+  private fun normalizeIncomingMessages(messages: List<ConversationMessageRecord>): List<ConversationMessageRecord> {
+    return messages.mapNotNull { message ->
+      val content = message.content.trim()
+      val role = normalizeRole(message.role) ?: return@mapNotNull null
+      val conversationId = message.conversationId.trim()
+      if (conversationId.isBlank() || content.isBlank()) return@mapNotNull null
+      message.copy(
+        conversationId = conversationId,
+        role = role,
+        content = content,
+        createdAt = message.createdAt.takeIf { it > 0L } ?: System.currentTimeMillis()
+      )
+    }
+  }
+
+  private suspend fun mutateMemoryOnly(transform: (ConversationState) -> ConversationState): ConversationState {
+    return mutex.withLock {
+      val updated = normalizeState(transform(currentLocalStateLocked()))
+      _state.value = updated
+      updated
+    }
+  }
+
+  suspend fun recentMessages(limit: Int): List<ConversationMessageRecord> {    val snapshot = stateSnapshot()
     val activeId = snapshot.activeConversationId
     if (activeId.isBlank()) return emptyList()
     return snapshot.messages
@@ -306,19 +409,7 @@ class ConversationRepository(
   }
 
   suspend fun appendMessages(messages: List<ConversationMessageRecord>) {
-    val normalizedMessages = messages
-      .mapNotNull { message ->
-        val content = message.content.trim()
-        val role = normalizeRole(message.role) ?: return@mapNotNull null
-        val conversationId = message.conversationId.trim()
-        if (conversationId.isBlank() || content.isBlank()) return@mapNotNull null
-        message.copy(
-          conversationId = conversationId,
-          role = role,
-          content = content,
-          createdAt = message.createdAt.takeIf { it > 0L } ?: System.currentTimeMillis()
-        )
-      }
+    val normalizedMessages = normalizeIncomingMessages(messages)
     if (normalizedMessages.isEmpty()) return
     mutateLocal { current -> applyMessages(normalizeState(current), normalizedMessages) }
     if (isInHostProcess()) {
@@ -330,15 +421,16 @@ class ConversationRepository(
     return mutex.withLock {
       val base = currentLocalStateLocked()
       val updated = normalizeState(transform(base))
-      val snapshotJson = writeLocalState(updated)
+      if (persistsToDisk) {
+        writeLocalState(updated)
+      }
       _state.value = updated
-      ModuleRemoteStoreBridge.writeConversations(snapshotJson)
       updated
     }
   }
 
   private suspend fun currentLocalStateLocked(): ConversationState {
-    if (_state.value.conversations.isEmpty() && file.exists()) {
+    if (_state.value.conversations.isEmpty() && persistsToDisk && file.exists()) {
       _state.value = readLocalState()
     } else if (_state.value.conversations.isEmpty()) {
       _state.value = normalizeState(_state.value)
@@ -352,7 +444,7 @@ class ConversationRepository(
     } else {
       ConversationState()
     }
-    val migrated = if (!isInHostProcess() && !stored.migratedLegacyHistory) {
+    val migrated = if (!stored.migratedLegacyHistory) {
       migrateLegacyHistory(stored)
     } else {
       stored
@@ -360,11 +452,11 @@ class ConversationRepository(
     normalizeState(migrated)
   }
 
-  private suspend fun writeLocalState(state: ConversationState): String = withContext(Dispatchers.IO) {
-    file.parentFile?.takeIf { !it.exists() }?.mkdirs()
-    val snapshotJson = encodeState(state)
-    file.writeText(snapshotJson)
-    snapshotJson
+  private suspend fun writeLocalState(state: ConversationState) {
+    withContext(Dispatchers.IO) {
+      file.parentFile?.takeIf { !it.exists() }?.mkdirs()
+      file.writeText(encodeState(state))
+    }
   }
 
   private fun migrateLegacyHistory(state: ConversationState): ConversationState {
@@ -555,71 +647,6 @@ class ConversationRepository(
     return conversations.firstOrNull { it.id == activeConversationId }
   }
 
-  private fun mergeStates(authority: ConversationState, supplement: ConversationState): ConversationState {
-    val deletedIds = (authority.deletedConversationIds + supplement.deletedConversationIds)
-      .map { it.trim() }
-      .filter { it.isNotBlank() }
-      .distinct()
-      .take(MAX_DELETED_CONVERSATIONS)
-    val deletedIdSet = deletedIds.toHashSet()
-    val cleanedAuthority = authority.withoutDeletedConversations(deletedIdSet)
-    val cleanedSupplement = supplement.withoutDeletedConversations(deletedIdSet)
-    val conversations = (cleanedAuthority.conversations + cleanedSupplement.conversations)
-      .sortedByDescending { it.updatedAt }
-      .distinctBy { it.id }
-    val messages = (cleanedAuthority.messages + cleanedSupplement.messages)
-      .sortedBy { it.createdAt }
-      .distinctBy { it.id }
-    val activeId = resolveMergedActiveConversationId(cleanedAuthority, cleanedSupplement)
-    val activeUpdatedAt = activeTimestampFor(cleanedAuthority, activeId)
-      .coerceAtLeast(activeTimestampFor(cleanedSupplement, activeId))
-    return normalizeState(
-      ConversationState(
-        activeConversationId = activeId,
-        activeConversationUpdatedAt = activeUpdatedAt,
-        conversations = conversations,
-        messages = messages,
-        migratedLegacyHistory = authority.migratedLegacyHistory || supplement.migratedLegacyHistory,
-        deletedConversationIds = deletedIds
-      )
-    )
-  }
-
-  private fun resolveMergedActiveConversationId(
-    authority: ConversationState,
-    supplement: ConversationState
-  ): String {
-    val authorityActive = authority.conversations.firstOrNull { it.id == authority.activeConversationId }
-    val supplementActive = supplement.conversations.firstOrNull { it.id == supplement.activeConversationId }
-    val authorityUpdatedAt = activeTimestampFor(authority, authority.activeConversationId)
-    val supplementUpdatedAt = activeTimestampFor(supplement, supplement.activeConversationId)
-    return when {
-      authorityActive == null -> supplement.activeConversationId
-      supplementActive == null -> authority.activeConversationId
-      // 只有对端确实是更晚的一次切换时才让位，避免滞后的镜像把当前会话顶掉。
-      supplementUpdatedAt > authorityUpdatedAt -> supplement.activeConversationId
-      else -> authority.activeConversationId
-    }
-  }
-
-  private fun ConversationState.withoutDeletedConversations(deletedIdSet: Set<String>): ConversationState {
-    if (deletedIdSet.isEmpty()) return this
-    val activeId = activeConversationId.takeUnless { deletedIdSet.contains(it) }.orEmpty()
-    return copy(
-      activeConversationId = activeId,
-      activeConversationUpdatedAt = if (activeId.isBlank()) 0L else activeConversationUpdatedAt,
-      conversations = conversations.filterNot { deletedIdSet.contains(it.id) },
-      messages = messages.filterNot { deletedIdSet.contains(it.conversationId) }
-    )
-  }
-
-  private fun activeTimestampFor(state: ConversationState, activeId: String): Long {
-    if (activeId.isBlank()) return 0L
-    return state.activeConversationUpdatedAt.takeIf { state.activeConversationId == activeId && it > 0L }
-      ?: state.conversations.firstOrNull { it.id == activeId }?.updatedAt
-      ?: 0L
-  }
-
   private fun ConversationState.hasConversationData(): Boolean {
     return conversations.isNotEmpty() || messages.isNotEmpty()
   }
@@ -633,7 +660,41 @@ class ConversationRepository(
   }
 
   private fun isInHostProcess(): Boolean {
+    return resolveInHostProcess(appContext)
+  }
+
+  /**
+   * 判定当前是否跑在宿主进程。
+   *
+   * 不能只依赖 StartupInfo 的静态标记：Hook 宿主与模块 App 各有一份类，模块进程拿到的
+   * 那份可能被误判成宿主，从而写成第二份会话文件。这里以真实进程名为准，静态标记兜底。
+   */
+  private fun resolveInHostProcess(context: Context): Boolean {
+    val processName = currentProcessName()
+    val hostPackage = HostSettingsNavigation.hostPackageName
+    if (!processName.isNullOrBlank()) {
+      return processName == hostPackage || processName.startsWith("$hostPackage:")
+    }
+    val packageName = runCatching { context.packageName }.getOrNull()
+    val modulePackage = HostSettingsNavigation.modulePackageName
+    if (!packageName.isNullOrBlank()) {
+      return packageName != modulePackage
+    }
     return runCatching { StartupInfo.isInHostProcess() }.getOrDefault(false)
+  }
+
+  /** 宿主与模块的进程名都是真实包名，据此判断代码跑在谁的沙箱里。 */
+  private fun currentProcessName(): String? {
+    return runCatching {
+      val clazz = Class.forName("android.app.ActivityThread")
+      val activityThread = clazz.getMethod("currentActivityThread").invoke(null)
+      val application = clazz.getMethod("getApplication").invoke(activityThread)
+      (application as? Context)?.packageName
+    }.getOrNull()
+      ?: runCatching {
+        val clazz = Class.forName("android.app.Application")
+        clazz.getMethod("getProcessName").invoke(null) as? String
+      }.getOrNull()
   }
 
   private fun reportSyncResult(success: Boolean, action: String) {
@@ -672,12 +733,6 @@ class ConversationRepository(
       prettyPrint = true
     }
 
-    suspend fun syncLocalToRemote(context: Context): Boolean = withContext(Dispatchers.IO) {
-      val file = File(context.applicationContext.filesDir, REMOTE_CONVERSATIONS_FILE)
-      val snapshotJson = if (file.exists()) file.readText() else encodeState(ConversationState())
-      ModuleRemoteStoreBridge.writeConversations(snapshotJson)
-    }
-
     private fun encodeState(state: ConversationState): String {
       return json.encodeToString(ConversationState.serializer(), state)
     }
@@ -685,22 +740,6 @@ class ConversationRepository(
     private fun decodeState(snapshotJson: String): ConversationState {
       return runCatching {
         json.decodeFromString(ConversationState.serializer(), snapshotJson)
-      }.getOrDefault(ConversationState())
-    }
-
-    private fun readRemoteState(): ConversationState {
-      val module = StartupInfo.getModule()
-      if (module == null) {
-        StartupInfo.log("Remote conversations unavailable because module entry is null")
-        return ConversationState()
-      }
-      return runCatching {
-        val descriptor = module.openRemoteFile(REMOTE_CONVERSATIONS_FILE)
-        ParcelFileDescriptor.AutoCloseInputStream(descriptor).bufferedReader().use { reader ->
-          decodeState(reader.readText())
-        }
-      }.onFailure {
-        StartupInfo.log("Remote conversations read failed: ${it.message ?: it.javaClass.simpleName}")
       }.getOrDefault(ConversationState())
     }
 
