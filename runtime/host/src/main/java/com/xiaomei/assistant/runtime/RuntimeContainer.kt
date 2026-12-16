@@ -3,6 +3,7 @@
 import android.content.Context
 import com.xiaomei.assistant.data.AppConfigRepository
 import com.xiaomei.assistant.data.ConversationRepository
+import com.xiaomei.assistant.data.CustomCommandHistoryRepository
 import com.xiaomei.assistant.data.MemoryRepository
 import com.xiaomei.assistant.data.SessionHistoryRepository
 import com.xiaomei.assistant.llm.OpenAiCompatClient
@@ -18,6 +19,7 @@ class RuntimeContainer(context: Context) {
   val historyRepository = SessionHistoryRepository(appContext, appScope)
   val conversationRepository = ConversationRepository(appContext, appScope)
   val memoryRepository = MemoryRepository(appContext, appScope)
+  val customCommandHistoryRepository = CustomCommandHistoryRepository(appContext, appScope)
   val llmClient = OpenAiCompatClient()
 }
 

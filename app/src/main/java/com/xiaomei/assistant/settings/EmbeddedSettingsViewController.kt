@@ -18,10 +18,14 @@ import android.widget.TextView
 import android.widget.Toast
 import com.xiaomei.assistant.R
 import com.xiaomei.assistant.host.HostSettingsNavigation
+import com.xiaomei.assistant.data.CustomCommandHistoryRecord
+import com.xiaomei.assistant.homeassistant.HaClient
+import com.xiaomei.assistant.homeassistant.HaEntity
 import com.xiaomei.assistant.model.AivsAsrBlacklistMatcher
 import com.xiaomei.assistant.model.AivsAsrBlacklistRule
 import com.xiaomei.assistant.model.CustomCommandMatcher
 import com.xiaomei.assistant.model.CustomCommandRule
+import com.xiaomei.assistant.model.CustomCommandType
 import com.xiaomei.assistant.model.ConversationMessageRecord
 import com.xiaomei.assistant.model.ConversationMessageRole
 import com.xiaomei.assistant.model.ConversationRecord
@@ -441,11 +445,33 @@ internal class EmbeddedSettingsViewController(
 
       items.add(
         TextListItem(
-          title = "新增指令",
-          summary = "支持关键词包含、关键词等于、正则包含、正则全匹配",
+          title = "Home Assistant 配置",
+          summary = haConfigSummary(config),
+          divider = true
+        ) {
+          showHomeAssistantConfigPage {
+            renderCustomCommandPage(adapter)
+          }
+        }
+      )
+
+      items.add(
+        TextListItem(
+          title = "命中历史",
+          summary = "查看自定义指令的命中与返回结果",
           divider = false
         ) {
-          showCustomCommandEditor(null) {
+          showCustomCommandHistoryPage()
+        }
+      )
+
+      items.add(
+        TextListItem(
+          title = "新增指令",
+          summary = "支持 Home Assistant 操作与任意 shell 指令",
+          divider = false
+        ) {
+          showCustomCommandTypePicker(null) {
             renderCustomCommandPage(adapter)
           }
         }
@@ -502,6 +528,15 @@ internal class EmbeddedSettingsViewController(
     onChanged: () -> Unit
   ) {
     val nextEnabled = if (rule.enabled) "停用" else "启用"
+    val actionText = if (rule.type == CustomCommandType.HOME_ASSISTANT) {
+      if (rule.haReadState) {
+        "读取对象：${rule.haEntityId}"
+      } else {
+        "调用动作：${rule.haDomain}.${rule.haService} ${rule.haEntityId}".trim()
+      }
+    } else {
+      "执行指令：${rule.command}"
+    }
 
     AlertDialog.Builder(context)
       .setTitle("自定义指令")
@@ -509,10 +544,14 @@ internal class EmbeddedSettingsViewController(
         "${rule.name}\n" +
                 "${customCommandRuleSummary(rule)}\n" +
                 "匹配规则：${rule.pattern}\n" +
-                "执行指令：${rule.command}"
+                actionText
       )
       .setPositiveButton("编辑") { _, _ ->
-        showCustomCommandEditor(rule, onChanged)
+        if (rule.type == CustomCommandType.HOME_ASSISTANT) {
+          showHomeAssistantRuleEditor(rule, onChanged)
+        } else {
+          showCustomCommandEditor(rule, onChanged)
+        }
       }
       .setNeutralButton(nextEnabled) { _, _ ->
         upsertCustomCommand(
@@ -755,27 +794,537 @@ internal class EmbeddedSettingsViewController(
   private fun customCommandRuleSummary(rule: CustomCommandRule, showPattern: Boolean = false): String {
     return buildString {
 
-      append(
-        if (rule.regex) {
-          if (rule.contains) {
-            "正则包含"
+      if (rule.type == CustomCommandType.HOME_ASSISTANT) {
+        append(if (rule.haReadState) "HA 读取" else "HA 操作")
+        append(" · ")
+        append(
+          if (rule.haReadState) {
+            rule.haEntityId
           } else {
-            "正则全匹配"
+            "${rule.haDomain}.${rule.haService}"
           }
-        } else {
-          if (rule.contains) {
-            "关键词包含"
+        )
+      } else {
+        append("任意指令")
+        append(" · ")
+        append(
+          if (rule.regex) {
+            if (rule.contains) {
+              "正则包含"
+            } else {
+              "正则全匹配"
+            }
           } else {
-            "关键词等于"
+            if (rule.contains) {
+              "关键词包含"
+            } else {
+              "关键词等于"
+            }
           }
-        }
-      )
+        )
+      }
 
       if (showPattern && rule.pattern.isNotBlank()) {
         append(" · ")
         append(rule.pattern)
       }
     }
+  }
+
+  private fun haConfigSummary(config: LlmConfig): String {
+    val base = HaClient.normalizeBaseUrl(config.homeAssistantBaseUrl)
+    return when {
+      base.isBlank() -> "未配置，点击填写地址与长期访问令牌"
+      config.homeAssistantToken.isBlank() -> "$base（缺少令牌）"
+      else -> base
+    }
+  }
+
+  // =========================
+  // Home Assistant
+  // =========================
+
+  private fun showHomeAssistantConfigPage(onChanged: () -> Unit) {
+    scope.launch {
+      val config = withContext(Dispatchers.IO) {
+        runCatching { runtime.configRepository.snapshot() }.getOrDefault(LlmConfig())
+      }
+      latestLlmConfig = config
+
+      val urlInput = EditText(context).apply {
+        setText(config.homeAssistantBaseUrl)
+        setSelection(text.length)
+        hint = "例如 http://192.168.10.225:8123"
+      }
+
+      val tokenInput = EditText(context).apply {
+        setText(config.homeAssistantToken)
+        setSelection(text.length)
+        hint = "令牌（个人资料 → 安全 → 创建令牌）"
+      }
+
+      val content = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        val padding = context.dp(20)
+        setPadding(padding, padding / 2, padding, 0)
+        addView(TextView(context).apply { text = "地址" })
+        addView(urlInput)
+        addView(TextView(context).apply { text = "令牌" })
+        addView(tokenInput)
+      }
+
+      val dialog = AlertDialog.Builder(context)
+        .setTitle("Home Assistant")
+        .setView(content)
+        .setPositiveButton("保存", null)
+        .setNeutralButton("测试连接", null)
+        .setNegativeButton("取消", null)
+        .create()
+
+      dialog.setOnShowListener {
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+          val url = HaClient.normalizeBaseUrl(urlInput.text?.toString().orEmpty())
+          val token = tokenInput.text?.toString().orEmpty().trim()
+          saveAivsRulesConfig(
+            config.copy(
+              homeAssistantBaseUrl = url,
+              homeAssistantToken = token
+            )
+          ) {
+            onChanged()
+          }
+          dialog.dismiss()
+        }
+
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+          val probeConfig = config.copy(
+            homeAssistantBaseUrl = HaClient.normalizeBaseUrl(urlInput.text?.toString().orEmpty()),
+            homeAssistantToken = tokenInput.text?.toString().orEmpty().trim()
+          )
+          val button = dialog.getButton(AlertDialog.BUTTON_NEUTRAL)
+          button.isEnabled = false
+          scope.launch {
+            val message = HaClient.probe(probeConfig)
+            button.isEnabled = true
+            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+          }
+        }
+      }
+
+      dialog.show()
+    }
+  }
+
+  /** 新建指令时先选类型，避免在同一个编辑器里塞两套字段。 */
+  private fun showCustomCommandTypePicker(
+    existing: CustomCommandRule?,
+    onChanged: () -> Unit
+  ) {
+    AlertDialog.Builder(context)
+      .setTitle("指令类型")
+      .setItems(
+        arrayOf("Home Assistant 操作", "任意指令（shell）")
+      ) { _, which ->
+        if (which == 0) {
+          showHomeAssistantRuleEditor(existing, onChanged)
+        } else {
+          showCustomCommandEditor(existing, onChanged)
+        }
+      }
+      .setNegativeButton("取消", null)
+      .show()
+  }
+
+  private fun showHomeAssistantRuleEditor(
+    rule: CustomCommandRule?,
+    onChanged: () -> Unit
+  ) {
+    val config = latestLlmConfig
+    if (!HaClient.isConfigured(config)) {
+      Toast.makeText(context, "请先配置 Home Assistant 地址与令牌", Toast.LENGTH_SHORT).show()
+      showHomeAssistantConfigPage(onChanged)
+      return
+    }
+
+    val nameInput = EditText(context).apply {
+      minLines = 1
+      setText(rule?.name.orEmpty())
+      setSelection(text.length)
+      hint = "例如：喂猫"
+    }
+
+    val patternInput = EditText(context).apply {
+      minLines = 2
+      setText(rule?.pattern.orEmpty())
+      setSelection(text.length)
+      hint = "关键词或正则表达式"
+    }
+
+    val regexCheck = CheckBox(context).apply {
+      text = "使用正则表达式"
+      isChecked = rule?.regex ?: false
+    }
+
+    val containsCheck = CheckBox(context).apply {
+      text = "包含匹配"
+      isChecked = rule?.contains ?: true
+    }
+
+    val readCheck = CheckBox(context).apply {
+      text = "读取数据（把结果朗读出来）"
+      isChecked = rule?.haReadState ?: false
+    }
+
+    val entityLabel = TextView(context).apply {
+      text = rule?.haEntityId?.ifBlank { "未选择对象" } ?: "未选择对象"
+      setPadding(0, context.dp(6), 0, context.dp(6))
+    }
+
+    val serviceLabel = TextView(context).apply {
+      text = formatHaAction(rule)
+      setPadding(0, context.dp(6), 0, context.dp(6))
+    }
+
+    // 记录用户在选择器里选中的目标，保存时使用
+    var selectedEntityId = rule?.haEntityId.orEmpty()
+    var selectedDomain = rule?.haDomain.orEmpty()
+    var selectedService = rule?.haService.orEmpty()
+
+    val templateInput = EditText(context).apply {
+      setText(rule?.haReplyTemplate.orEmpty())
+      setSelection(text.length)
+      hint = "回复模板，留空则用「名称 数值」"
+    }
+
+    val enabledCheck = CheckBox(context).apply {
+      text = "启用规则"
+      isChecked = rule?.enabled ?: true
+    }
+
+    val content = LinearLayout(context).apply {
+      orientation = LinearLayout.VERTICAL
+      val padding = context.dp(20)
+      setPadding(padding, padding / 2, padding, 0)
+      addView(nameInput)
+      addView(patternInput)
+      addView(regexCheck)
+      addView(containsCheck)
+      addView(readCheck)
+      addView(entityLabel)
+      addView(serviceLabel)
+      addView(templateInput)
+      addView(enabledCheck)
+    }
+
+    val dialog = AlertDialog.Builder(context)
+      .setTitle(if (rule == null) "新增 Home Assistant 指令" else "编辑 Home Assistant 指令")
+      .setView(content)
+      .setPositiveButton("保存", null)
+      .setNeutralButton("选择对象", null)
+      .setNegativeButton("取消", null)
+      .create()
+
+    dialog.setOnShowListener {
+      dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+        showHaEntityPicker(config) { selection ->
+          selectedEntityId = selection.entityId
+          selectedDomain = selection.domain
+          selectedService = selection.service
+          entityLabel.text = selection.entityId
+          serviceLabel.text = if (selection.service.isBlank()) {
+            "仅读取"
+          } else {
+            "${selection.domain}.${selection.service}"
+          }
+        }
+      }
+
+      dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+        val name = nameInput.text?.toString().orEmpty().trim()
+        val pattern = patternInput.text?.toString().orEmpty().trim()
+
+        if (name.isBlank()) {
+          Toast.makeText(context, "请输入指令名称", Toast.LENGTH_SHORT).show()
+          return@setOnClickListener
+        }
+        if (pattern.isBlank()) {
+          Toast.makeText(context, "请输入匹配规则", Toast.LENGTH_SHORT).show()
+          return@setOnClickListener
+        }
+        if (selectedEntityId.isBlank()) {
+          Toast.makeText(context, "请选择要操作或读取的对象", Toast.LENGTH_SHORT).show()
+          return@setOnClickListener
+        }
+
+        val isRead = readCheck.isChecked
+        if (!isRead && (selectedDomain.isBlank() || selectedService.isBlank())) {
+          Toast.makeText(context, "请为对象选择一个动作", Toast.LENGTH_SHORT).show()
+          return@setOnClickListener
+        }
+
+        val error = CustomCommandMatcher.validate(pattern, regexCheck.isChecked)
+        if (error != null) {
+          Toast.makeText(context, error, Toast.LENGTH_SHORT).show()
+          return@setOnClickListener
+        }
+
+        val now = System.currentTimeMillis()
+        upsertCustomCommand(
+          CustomCommandRule(
+            id = rule?.id ?: UUID.randomUUID().toString(),
+            name = name,
+            pattern = pattern,
+            command = "",
+            enabled = enabledCheck.isChecked,
+            regex = regexCheck.isChecked,
+            contains = containsCheck.isChecked,
+            createdAt = rule?.createdAt ?: now,
+            updatedAt = now,
+            type = CustomCommandType.HOME_ASSISTANT,
+            haDomain = if (isRead) "" else selectedDomain,
+            haService = if (isRead) "" else selectedService,
+            haEntityId = selectedEntityId,
+            haServiceData = rule?.haServiceData.orEmpty(),
+            haReadState = isRead,
+            haReplyTemplate = templateInput.text?.toString().orEmpty().trim()
+          ),
+          onChanged
+        )
+        dialog.dismiss()
+      }
+    }
+
+    dialog.show()
+  }
+
+  private fun formatHaAction(rule: CustomCommandRule?): String {
+    if (rule == null) {
+      return "未选择动作"
+    }
+    if (rule.haReadState) {
+      return "仅读取"
+    }
+    return "${rule.haDomain}.${rule.haService}"
+  }
+
+  /** 选择器结果：实体 + 要调用的动作（读取类动作留空）。 */
+  private data class HaSelection(
+    val entityId: String,
+    val domain: String,
+    val service: String,
+    val label: String
+  )
+
+  private fun showHaEntityPicker(
+    config: LlmConfig,
+    onSelected: (HaSelection) -> Unit
+  ) {
+    Toast.makeText(context, "正在读取 Home Assistant 对象...", Toast.LENGTH_SHORT).show()
+    scope.launch {
+      val result = HaClient.listEntities(config)
+      val entities = result.getOrNull()
+      if (entities == null) {
+        val message = result.exceptionOrNull()?.message ?: "读取失败"
+        Toast.makeText(context, "获取对象失败：$message", Toast.LENGTH_LONG).show()
+        return@launch
+      }
+      if (entities.isEmpty()) {
+        Toast.makeText(context, "没有可用对象", Toast.LENGTH_SHORT).show()
+        return@launch
+      }
+
+      val labels = entities.map { "${it.displayName}（${it.entityId}）" }.toTypedArray()
+      AlertDialog.Builder(context)
+        .setTitle("选择对象")
+        .setItems(labels) { _, index ->
+          val entity = entities[index]
+          val actions = haActionsFor(entity)
+          if (actions.isEmpty()) {
+            onSelected(
+              HaSelection(
+                entityId = entity.entityId,
+                domain = "",
+                service = "",
+                label = entity.displayName
+              )
+            )
+            Toast.makeText(context, "该对象仅支持读取", Toast.LENGTH_SHORT).show()
+          } else {
+            val actionLabels = actions.map { it.label }.toTypedArray()
+            AlertDialog.Builder(context)
+              .setTitle("${entity.displayName} 的动作")
+              .setItems(actionLabels) { _, actionIndex ->
+                val action = actions[actionIndex]
+                onSelected(
+                  HaSelection(
+                    entityId = entity.entityId,
+                    domain = action.domain,
+                    service = action.service,
+                    label = entity.displayName
+                  )
+                )
+              }
+              .setNegativeButton("取消", null)
+              .show()
+          }
+        }
+        .setNegativeButton("取消", null)
+        .show()
+    }
+  }
+
+  private data class HaAction(
+    val label: String,
+    val domain: String,
+    val service: String
+  )
+
+  /** 按实体所属 domain 给出可用动作，与 Home Assistant 官方服务命名一致。 */
+  private fun haActionsFor(entity: HaEntity): List<HaAction> {
+    val domain = entity.domain
+    return when (domain) {
+      "button" -> listOf(HaAction("按下", "button", "press"))
+      "input_button" -> listOf(HaAction("按下", "input_button", "press"))
+      "switch" -> listOf(
+        HaAction("打开", "switch", "turn_on"),
+        HaAction("关闭", "switch", "turn_off"),
+        HaAction("切换", "switch", "toggle")
+      )
+      "light" -> listOf(
+        HaAction("打开", "light", "turn_on"),
+        HaAction("关闭", "light", "turn_off"),
+        HaAction("切换", "light", "toggle")
+      )
+      "fan" -> listOf(
+        HaAction("打开", "fan", "turn_on"),
+        HaAction("关闭", "fan", "turn_off"),
+        HaAction("切换", "fan", "toggle")
+      )
+      "cover" -> listOf(
+        HaAction("打开", "cover", "open_cover"),
+        HaAction("关闭", "cover", "close_cover"),
+        HaAction("停止", "cover", "stop_cover")
+      )
+      "lock" -> listOf(
+        HaAction("上锁", "lock", "lock"),
+        HaAction("解锁", "lock", "unlock")
+      )
+      "media_player" -> listOf(
+        HaAction("播放", "media_player", "media_play"),
+        HaAction("暂停", "media_player", "media_pause"),
+        HaAction("停止", "media_player", "media_stop")
+      )
+      "input_boolean" -> listOf(
+        HaAction("打开", "input_boolean", "turn_on"),
+        HaAction("关闭", "input_boolean", "turn_off")
+      )
+      "scene" -> listOf(HaAction("激活", "scene", "turn_on"))
+      "script" -> listOf(HaAction("执行", "script", "turn_on"))
+      "automation" -> listOf(
+        HaAction("启用", "automation", "turn_on"),
+        HaAction("停用", "automation", "turn_off"),
+        HaAction("触发", "automation", "trigger")
+      )
+      "shell_command" -> listOf(HaAction("执行", "shell_command", entity.entityId.substringAfter('.', "")))
+      "rest_command" -> listOf(HaAction("执行", "rest_command", entity.entityId.substringAfter('.', "")))
+      else -> emptyList()
+    }
+  }
+
+  private fun showCustomCommandHistoryPage(replace: Boolean = false) {
+    val adapter = SettingsListAdapter()
+    val view = createPaddedList(adapter)
+    adapter.submitList(listOf(SpacerItem(8), DescriptionItem("正在读取命中历史..."), SpacerItem(24)))
+    pushPage(Page("命中历史", view), replace)
+    renderCustomCommandHistoryPage(adapter)
+  }
+
+  private fun renderCustomCommandHistoryPage(adapter: SettingsListAdapter) {
+    scope.launch {
+      val records = runtime.customCommandHistoryRepository.records()
+      val items = ArrayList<SettingsListItem>()
+      items.add(SpacerItem(8))
+
+      if (records.isEmpty()) {
+        items.add(DescriptionItem("暂无命中记录"))
+      } else {
+        items.add(HeaderItem("最近 ${records.size} 条"))
+        records.forEachIndexed { index, record ->
+          items.add(
+            TextListItem(
+              title = record.ruleName.ifBlank { record.ruleId },
+              summary = buildString {
+                append(if (record.success) "成功" else "失败")
+                append(" · ")
+                append(DateFormat.format("MM-dd HH:mm", Date(record.createdAt)))
+                append("\n")
+                append("说：")
+                append(record.input)
+                if (record.result.isNotBlank()) {
+                  append("\n回：")
+                  append(record.result)
+                }
+                if (record.error.isNotBlank()) {
+                  append("\n错：")
+                  append(record.error)
+                }
+              },
+              divider = index != records.lastIndex
+            ) {
+              showHistoryRecordActions(record) {
+                renderCustomCommandHistoryPage(adapter)
+              }
+            }
+          )
+        }
+        items.add(SpacerItem(12))
+        items.add(
+          TextListItem(
+            title = "清空历史",
+            summary = "删除全部命中记录",
+            divider = false
+          ) {
+            AlertDialog.Builder(context)
+              .setTitle("清空历史")
+              .setMessage("将删除全部命中记录，无法恢复。")
+              .setPositiveButton("清空") { _, _ ->
+                scope.launch {
+                  runtime.customCommandHistoryRepository.clear()
+                  renderCustomCommandHistoryPage(adapter)
+                }
+              }
+              .setNegativeButton("取消", null)
+              .show()
+          }
+        )
+      }
+
+      items.add(SpacerItem(24))
+      adapter.submitList(items)
+    }
+  }
+
+  private fun showHistoryRecordActions(
+    record: CustomCommandHistoryRecord,
+    onChanged: () -> Unit
+  ) {
+    AlertDialog.Builder(context)
+      .setTitle(record.ruleName.ifBlank { record.ruleId })
+      .setMessage(
+        "类型：${if (record.ruleType == CustomCommandType.HOME_ASSISTANT) "Home Assistant" else "任意指令"}\n" +
+          "动作：${record.action}\n" +
+          "输入：${record.input}\n" +
+          "结果：${record.result.ifBlank { "-" }}\n" +
+          if (record.error.isBlank()) "" else "\n错误：${record.error}"
+      )
+      .setPositiveButton("删除这条") { _, _ ->
+        scope.launch {
+          runtime.customCommandHistoryRepository.delete(record.id)
+          onChanged()
+        }
+      }
+      .setNegativeButton("关闭", null)
+      .show()
   }
 
   private fun showAivsRulesPage(replace: Boolean = false) {

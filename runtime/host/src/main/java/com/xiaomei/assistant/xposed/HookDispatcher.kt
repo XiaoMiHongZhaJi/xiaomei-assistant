@@ -19,6 +19,7 @@ interface HostHook {
 class HookDispatcher(
   private val hooks: List<HostHook> = listOf(
     SettingsEntryHook(),
+    CleartextTrafficHook(),
     AivsRuntimeHook()
   )
 ) {

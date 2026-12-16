@@ -1,10 +1,15 @@
 ﻿package com.xiaomei.assistant.xposed
 
 import com.xiaomei.assistant.runtime.RuntimeContainer
+import com.xiaomei.assistant.data.CustomCommandHistoryRecord
+import com.xiaomei.assistant.homeassistant.HaClient
 import com.xiaomei.assistant.model.AivsAsrBlacklistMatcher
 import com.xiaomei.assistant.model.AivsAsrBlacklistRule
 import com.xiaomei.assistant.model.CustomCommandExecutor
 import com.xiaomei.assistant.model.CustomCommandMatcher
+import com.xiaomei.assistant.model.CustomCommandMatch
+import com.xiaomei.assistant.model.CustomCommandRule
+import com.xiaomei.assistant.model.CustomCommandType
 import com.xiaomei.assistant.model.LlmConfig
 import com.xiaomei.assistant.status.AivsDebugSnapshotStore
 import de.robv.android.xposed.XC_MethodHook
@@ -1264,12 +1269,28 @@ class AivsRuntimeHook : HostHook {
                 "sessionId=${state.sessionId} " +
                 "rule=${rule.id} " +
                 "name=${rule.name} " +
+                "type=${rule.type} " +
                 "pattern=${rule.pattern.take(80)}"
       )
 
+      if (rule.type == CustomCommandType.HOME_ASSISTANT) {
+        executeHomeAssistantCommand(did, state, customCommandMatch, container)
+        return
+      }
+
       CustomCommandExecutor.executeAsync(
         customCommandMatch
-      )
+      ) { success, output, error ->
+        recordCustomCommandHistory(
+          container = container,
+          rule = rule,
+          input = question,
+          action = CustomCommandExecutor.describeAction(customCommandMatch),
+          success = success,
+          result = output,
+          error = error
+        )
+      }
 
       return
     }
@@ -1344,6 +1365,150 @@ class AivsRuntimeHook : HostHook {
           error = throwable.message ?: throwable.javaClass.simpleName
         )
         HookLog.w("AIVS LLM failed did=$did sessionId=${state.sessionId}", throwable)
+      }
+    }
+  }
+
+  /**
+   * 执行 Home Assistant 指令。
+   *
+   * - 动作类（按下/开/关/执行）：调用服务，成功或失败都给出短句作为语音回复。
+   * - 读取类：拉取实体状态，用模板渲染后写入会话，等官方 reply 下发时替换成结果。
+   *
+   * 两条路径都必须走 [AivsSessionStore.completeLlm]，否则 reply 替换的
+   * `llmFinished && llmAnswer 非空` 条件不成立，结果不会被朗读。
+   */
+  private fun executeHomeAssistantCommand(
+    did: String,
+    currentState: AivsSessionState,
+    match: CustomCommandMatch,
+    container: RuntimeContainer
+  ) {
+    val rule = match.rule
+    val config = container.configRepository.config.value
+
+    if (!HaClient.isConfigured(config)) {
+      val answer = "Home Assistant 尚未配置"
+      AivsSessionStore.completeLlm(did, answer, answer)
+      recordCustomCommandHistory(
+        container = container,
+        rule = rule,
+        input = match.input,
+        action = CustomCommandExecutor.describeAction(match),
+        success = false,
+        result = answer,
+        error = "Home Assistant 地址或令牌为空"
+      )
+      HookLog.w("AIVS home assistant skipped did=$did reason=not_configured")
+      return
+    }
+
+    AivsSessionStore.markLlmStarted(did)
+    AivsDebugSnapshotStore.reportLlmStart(did, currentState.sessionId, match.input)
+
+    container.appScope.launch {
+      val action = CustomCommandExecutor.describeAction(match)
+
+      if (rule.haReadState) {
+        val result = HaClient.readEntity(config, rule.haEntityId)
+        val entity = result.entity
+        val answer = when {
+          result.success && entity != null -> HaClient.renderReadReply(rule, entity, match.input)
+          else -> "读取失败"
+        }
+        completeCustomCommand(
+          did = did,
+          container = container,
+          rule = rule,
+          input = match.input,
+          action = action,
+          success = result.success,
+          answer = answer,
+          error = result.detail
+        )
+        return@launch
+      }
+
+      val result = HaClient.callService(config, rule)
+      val answer = if (result.success) {
+        "已执行${rule.name.ifBlank { "" }}".let { if (rule.name.isBlank()) "已执行" else it }
+      } else {
+        "执行失败"
+      }
+      completeCustomCommand(
+        did = did,
+        container = container,
+        rule = rule,
+        input = match.input,
+        action = action,
+        success = result.success,
+        answer = answer,
+        error = if (result.success) "" else result.detail
+      )
+    }
+  }
+
+  private fun completeCustomCommand(
+    did: String,
+    container: RuntimeContainer,
+    rule: CustomCommandRule,
+    input: String,
+    action: String,
+    success: Boolean,
+    answer: String,
+    error: String
+  ) {
+    AivsSessionStore.completeLlm(did, answer, answer)
+    val sessionId = AivsSessionStore.get(did)?.sessionId ?: -1
+    if (success) {
+      AivsDebugSnapshotStore.reportLlmSuccess(did, sessionId, answer)
+    } else {
+      AivsDebugSnapshotStore.reportLlmFailure(
+        did = did,
+        sessionId = sessionId,
+        reason = "custom_command_failed",
+        error = error.take(200)
+      )
+    }
+    recordCustomCommandHistory(
+      container = container,
+      rule = rule,
+      input = input,
+      action = action,
+      success = success,
+      result = answer,
+      error = error
+    )
+    HookLog.i(
+      "AIVS custom command completed did=$did rule=${rule.id} success=$success answer=${answer.take(80)}"
+    )
+  }
+
+  private fun recordCustomCommandHistory(
+    container: RuntimeContainer,
+    rule: CustomCommandRule,
+    input: String,
+    action: String,
+    success: Boolean,
+    result: String,
+    error: String
+  ) {
+    container.appScope.launch {
+      runCatching {
+        container.customCommandHistoryRepository.append(
+          CustomCommandHistoryRecord(
+            ruleId = rule.id,
+            ruleName = rule.name.ifBlank { rule.pattern },
+            ruleType = rule.type,
+            input = input,
+            action = action,
+            success = success,
+            result = result,
+            error = error
+          )
+        )
+      }.onFailure {
+        HookLog.w("AIVS custom command history persist failed rule=${rule.id}", it)
       }
     }
   }

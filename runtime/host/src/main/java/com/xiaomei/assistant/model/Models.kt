@@ -19,6 +19,8 @@ data class LlmConfig(
   val asrBlacklistRules: List<AivsAsrBlacklistRule> = emptyList(),
   val customCommandEnabled: Boolean = true,
   val customCommandRules: List<CustomCommandRule> = emptyList(),
+  val homeAssistantBaseUrl: String = "",
+  val homeAssistantToken: String = "",
   val memoryEnabled: Boolean = false
 )
 
@@ -40,13 +42,35 @@ data class CustomCommandRule(
   val id: String,
   val name: String,
   val pattern: String,
-  val command: String,
+  val command: String = "",
   val enabled: Boolean = true,
   val regex: Boolean = false,
   val contains: Boolean = true,
   val createdAt: Long = System.currentTimeMillis(),
-  val updatedAt: Long = System.currentTimeMillis()
+  val updatedAt: Long = System.currentTimeMillis(),
+  /** [CustomCommandType.SHELL] 走本地 shell；[CustomCommandType.HOME_ASSISTANT] 走 HA REST。 */
+  val type: String = CustomCommandType.SHELL,
+  /** HA 服务域，例如 button、switch、shell_command。 */
+  val haDomain: String = "",
+  /** HA 动作名，例如 press、turn_on、turn_off、wake_win。 */
+  val haService: String = "",
+  /** HA 实体 id，例如 button.cat_feeder_feed_now；读取类也用它定位实体。 */
+  val haEntityId: String = "",
+  /** service data 的原始 JSON，留空表示只发 entity_id。 */
+  val haServiceData: String = "",
+  /** 为 true 时读取实体状态并用其结果替换语音回复，而不是执行动作。 */
+  val haReadState: Boolean = false,
+  /** 读取类回复模板，支持 {name}、{state}、{unit}、{attribute}。 */
+  val haReplyTemplate: String = ""
 )
+
+object CustomCommandType {
+  const val SHELL = "shell"
+  const val HOME_ASSISTANT = "home_assistant"
+}
+
+internal val CustomCommandRule.isHomeAssistant: Boolean
+  get() = type == CustomCommandType.HOME_ASSISTANT
 
 data class CustomCommandMatch(
   val rule: CustomCommandRule,
@@ -139,8 +163,12 @@ object CustomCommandMatcher {
 
 object CustomCommandExecutor {
 
+  /**
+   * 执行 shell 指令。[onFinished] 在子线程回调，参数为是否成功与输出内容（截断后）。
+   */
   fun executeAsync(
-    match: CustomCommandMatch
+    match: CustomCommandMatch,
+    onFinished: ((success: Boolean, output: String, error: String) -> Unit)? = null
   ) {
     Thread {
       try {
@@ -158,13 +186,32 @@ object CustomCommandExecutor {
 
         HookLog.i("AIVS custom command finished, exitCode=$exitCode, output=$output")
 
+        onFinished?.invoke(
+          exitCode == 0,
+          output.take(500),
+          if (exitCode == 0) "" else "exitCode=$exitCode"
+        )
       } catch (e: Throwable) {
         HookLog.e(
           "AIVS custom command failed, rule=${match.rule.id}",
           e
         )
+        onFinished?.invoke(false, "", e.message ?: e.javaClass.simpleName)
       }
     }.start()
+  }
+
+  /** 供历史记录展示的动作摘要，隐藏完整命令行里的敏感参数。 */
+  fun describeAction(match: CustomCommandMatch): String {
+    val rule = match.rule
+    if (rule.type == CustomCommandType.HOME_ASSISTANT) {
+      if (rule.haReadState) {
+        return "读取 ${rule.haEntityId}"
+      }
+      val target = rule.haEntityId.ifBlank { "-" }
+      return "${rule.haDomain}.${rule.haService}($target)"
+    }
+    return expandCommand(match).take(300)
   }
 
   private fun expandCommand(

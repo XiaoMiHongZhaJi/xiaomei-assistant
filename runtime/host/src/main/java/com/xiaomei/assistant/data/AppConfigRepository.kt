@@ -42,6 +42,8 @@ class AppConfigRepository(
     const val asrBlacklistRulesName = "aivs.asrBlacklist.rules"
     const val customCommandEnabledName = "aivs.customCommand.enabled"
     const val customCommandRulesName = "aivs.customCommand.rules"
+    const val homeAssistantBaseUrl = "ha.baseUrl"
+    const val homeAssistantToken = "ha.token"
     const val memoryEnabledName = "memory.enabled"
     const val hostOverrideEnabledName = "llm.hostOverrideEnabled"
     const val updatedAtName = "llm.updatedAt"
@@ -344,6 +346,8 @@ class AppConfigRepository(
         .putString(KeyNames.asrBlacklistRulesName, encodeAsrBlacklistRules(config.asrBlacklistRules))
         .putBoolean(KeyNames.customCommandEnabledName, config.customCommandEnabled)
         .putString(KeyNames.customCommandRulesName, encodeCustomCommandRules(config.customCommandRules))
+        .putString(KeyNames.homeAssistantBaseUrl, config.homeAssistantBaseUrl.trim())
+        .putString(KeyNames.homeAssistantToken, config.homeAssistantToken.trim())
         .putBoolean(KeyNames.memoryEnabledName, config.memoryEnabled)
         .putLong(KeyNames.updatedAtName, System.currentTimeMillis())
     }
@@ -366,6 +370,8 @@ class AppConfigRepository(
         asrBlacklistRules = decodeAsrBlacklistRules(prefs.getString(KeyNames.asrBlacklistRulesName, null)),
         customCommandEnabled = prefs.getBoolean(KeyNames.customCommandEnabledName, defaults.customCommandEnabled),
         customCommandRules = decodeCustomCommandRules(prefs.getString(KeyNames.customCommandRulesName, null)),
+        homeAssistantBaseUrl = prefs.getString(KeyNames.homeAssistantBaseUrl, "").orEmpty(),
+        homeAssistantToken = prefs.getString(KeyNames.homeAssistantToken, "").orEmpty(),
         memoryEnabled = prefs.getBoolean(KeyNames.memoryEnabledName, defaults.memoryEnabled)
       )
     }
@@ -423,6 +429,8 @@ class AppConfigRepository(
         prefs.contains(KeyNames.asrBlacklistRulesName) ||
         prefs.contains(KeyNames.customCommandEnabledName) ||
         prefs.contains(KeyNames.customCommandRulesName) ||
+        prefs.contains(KeyNames.homeAssistantBaseUrl) ||
+        prefs.contains(KeyNames.homeAssistantToken) ||
         prefs.contains(KeyNames.memoryEnabledName)
     }
 
