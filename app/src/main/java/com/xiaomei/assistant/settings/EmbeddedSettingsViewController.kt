@@ -118,10 +118,10 @@ internal class EmbeddedSettingsViewController(
         TextListItem("LLM 配置", "配置模型、密钥、端点与提示词") {
           showLlmConfigPage(entrySource)
         },
-        TextListItem("自定义指令", "配置自定义指令，命中后执行", divider = false) {
+        TextListItem("自定义指令", "配置自定义指令, 命中后执行", divider = false) {
           showCustomCommandPage()
         },
-        TextListItem("接管规则", "配置 ASR 黑名单，命中后放行官方 reply", divider = false) {
+        TextListItem("接管规则", "配置 ASR 黑名单, 命中后放行官方 reply", divider = false) {
           showAivsRulesPage()
         },
         HeaderItem("运行状态"),
@@ -132,7 +132,7 @@ internal class EmbeddedSettingsViewController(
           showStatusPage(HostSettingsNavigation.targetAivsStatus)
         },
         HeaderItem("调试与数据"),
-        TextListItem("会话管理", "选择当前会话，隔离短期上下文") {
+        TextListItem("会话管理", "选择当前会话, 隔离短期上下文") {
           showHistoryPage()
         },
         TextListItem("记忆管理", "管理长期偏好、事实与自动抽取结果") {
@@ -191,7 +191,7 @@ internal class EmbeddedSettingsViewController(
       items.add(SpacerItem(8))
       items.add(HeaderItem("操作"))
       items.add(
-        TextListItem("新建会话", "创建新的短期上下文，不自动切换", divider = false) {
+        TextListItem("新建会话", "创建新的短期上下文, 不自动切换", divider = false) {
           showConversationEditor(null) { renderConversationList(adapter) }
         }
       )
@@ -250,7 +250,7 @@ internal class EmbeddedSettingsViewController(
         }
       )
       items.add(TextListItem("重命名", "修改会话标题") { showConversationEditor(conversation) { renderConversationDetail(adapter, conversationId) } })
-      items.add(TextListItem("清空消息", "保留会话，但移除短期上下文") { confirmClearConversation(conversation) { renderConversationDetail(adapter, conversationId) } })
+      items.add(TextListItem("清空消息", "保留会话, 但移除短期上下文") { confirmClearConversation(conversation) { renderConversationDetail(adapter, conversationId) } })
       items.add(TextListItem("删除会话", "删除标题和所有消息", divider = false) { confirmDeleteConversation(conversation) })
       items.add(HeaderItem("消息"))
       if (messages.isEmpty()) {
@@ -357,9 +357,9 @@ internal class EmbeddedSettingsViewController(
         TextListItem(
           title = "记忆维护总开关",
           summary = if (config.memoryEnabled) {
-            "已开启，对话结束后自动抽取并更新记忆"
+            "已开启, 对话结束后自动抽取并更新记忆"
           } else {
-            "已关闭，不进行记忆维护"
+            "已关闭, 不进行记忆维护"
           },
           hasSwitch = true,
           checked = config.memoryEnabled,
@@ -428,7 +428,7 @@ internal class EmbeddedSettingsViewController(
       items.add(
         TextListItem(
           title = "启用自定义指令",
-          summary = "命中 final ASR 后执行对应指令，不请求 LLM",
+          summary = "命中 final ASR 后执行对应指令, 不请求 LLM",
           hasSwitch = true,
           checked = config.customCommandEnabled
         ) {
@@ -530,12 +530,12 @@ internal class EmbeddedSettingsViewController(
     val nextEnabled = if (rule.enabled) "停用" else "启用"
     val actionText = if (rule.type == CustomCommandType.HOME_ASSISTANT) {
       if (rule.haReadState) {
-        "读取对象：${rule.haEntityId}"
+        "读取对象: ${rule.haEntityId}"
       } else {
-        "调用动作：${rule.haDomain}.${rule.haService} ${rule.haEntityId}".trim()
+        "调用动作: ${rule.haDomain}.${rule.haService} ${rule.haEntityId}".trim()
       }
     } else {
-      "执行指令：${rule.command}"
+      "执行指令: ${rule.command}"
     }
 
     AlertDialog.Builder(context)
@@ -543,7 +543,7 @@ internal class EmbeddedSettingsViewController(
       .setMessage(
         "${rule.name}\n" +
                 "${customCommandRuleSummary(rule)}\n" +
-                "匹配规则：${rule.pattern}\n" +
+                "匹配规则: ${rule.pattern}\n" +
                 actionText
       )
       .setPositiveButton("编辑") { _, _ ->
@@ -594,7 +594,7 @@ internal class EmbeddedSettingsViewController(
     AlertDialog.Builder(context)
       .setTitle("删除自定义指令")
       .setMessage(
-        "${rule.name}\n${rule.pattern}\n\n执行：${rule.command}"
+        "${rule.name}\n${rule.pattern}\n\n执行: ${rule.command}"
       )
       .setPositiveButton("删除") { _, _ ->
         saveAivsRulesConfig(
@@ -617,7 +617,7 @@ internal class EmbeddedSettingsViewController(
       minLines = 1
       setText(rule?.name.orEmpty())
       setSelection(text.length)
-      hint = "例如：打开客厅灯"
+      hint = "例如: 打开客厅灯"
     }
 
     val patternInput = EditText(context).apply {
@@ -631,7 +631,7 @@ internal class EmbeddedSettingsViewController(
       minLines = 3
       setText(rule?.command.orEmpty())
       setSelection(text.length)
-      hint = "例如：curl http://127.0.0.1:8080/light"
+      hint = "例如: curl http://127.0.0.1:8080/light"
     }
 
     val regexCheck = CheckBox(context).apply {
@@ -834,7 +834,7 @@ internal class EmbeddedSettingsViewController(
   private fun haConfigSummary(config: LlmConfig): String {
     val base = HaClient.normalizeBaseUrl(config.homeAssistantBaseUrl)
     return when {
-      base.isBlank() -> "未配置，点击填写地址与长期访问令牌"
+      base.isBlank() -> "未配置, 点击填写地址与长期访问令牌"
       config.homeAssistantToken.isBlank() -> "$base（缺少令牌）"
       else -> base
     }
@@ -915,7 +915,7 @@ internal class EmbeddedSettingsViewController(
     }
   }
 
-  /** 新建指令时先选类型，避免在同一个编辑器里塞两套字段。 */
+  /** 新建指令时先选类型, 避免在同一个编辑器里塞两套字段。 */
   private fun showCustomCommandTypePicker(
     existing: CustomCommandRule?,
     onChanged: () -> Unit
@@ -950,7 +950,7 @@ internal class EmbeddedSettingsViewController(
       minLines = 1
       setText(rule?.name.orEmpty())
       setSelection(text.length)
-      hint = "例如：喂猫"
+      hint = "例如: 喂猫"
     }
 
     val patternInput = EditText(context).apply {
@@ -971,7 +971,7 @@ internal class EmbeddedSettingsViewController(
     }
 
     val readCheck = CheckBox(context).apply {
-      text = "读取数据（把结果朗读出来）"
+      text = "读取数据（显示结果）"
       isChecked = rule?.haReadState ?: false
     }
 
@@ -985,15 +985,15 @@ internal class EmbeddedSettingsViewController(
       setPadding(0, context.dp(6), 0, context.dp(6))
     }
 
-    // 记录用户在选择器里选中的目标，保存时使用
+    // 记录用户在选择器里选中的目标, 保存时使用
     var selectedEntityId = rule?.haEntityId.orEmpty()
     var selectedDomain = rule?.haDomain.orEmpty()
     var selectedService = rule?.haService.orEmpty()
 
     val templateInput = EditText(context).apply {
-      setText(rule?.haReplyTemplate.orEmpty())
+      setText(rule?.replyTemplate.orEmpty())
       setSelection(text.length)
-      hint = "回复模板，留空则用「名称 数值」"
+      hint = "回复模板, 留空则用「名称 数值」"
     }
 
     val enabledCheck = CheckBox(context).apply {
@@ -1086,7 +1086,7 @@ internal class EmbeddedSettingsViewController(
             haEntityId = selectedEntityId,
             haServiceData = rule?.haServiceData.orEmpty(),
             haReadState = isRead,
-            haReplyTemplate = templateInput.text?.toString().orEmpty().trim()
+            replyTemplate = templateInput.text?.toString().orEmpty().trim()
           ),
           onChanged
         )
@@ -1107,7 +1107,7 @@ internal class EmbeddedSettingsViewController(
     return "${rule.haDomain}.${rule.haService}"
   }
 
-  /** 选择器结果：实体 + 要调用的动作（读取类动作留空）。 */
+  /** 选择器结果: 实体 + 要调用的动作（读取类动作留空）。 */
   private data class HaSelection(
     val entityId: String,
     val domain: String,
@@ -1125,7 +1125,7 @@ internal class EmbeddedSettingsViewController(
       val entities = result.getOrNull()
       if (entities == null) {
         val message = result.exceptionOrNull()?.message ?: "读取失败"
-        Toast.makeText(context, "获取对象失败：$message", Toast.LENGTH_LONG).show()
+        Toast.makeText(context, "获取对象失败: $message", Toast.LENGTH_LONG).show()
         return@launch
       }
       if (entities.isEmpty()) {
@@ -1179,7 +1179,7 @@ internal class EmbeddedSettingsViewController(
     val service: String
   )
 
-  /** 按实体所属 domain 给出可用动作，与 Home Assistant 官方服务命名一致。 */
+  /** 按实体所属 domain 给出可用动作, 与 Home Assistant 官方服务命名一致。 */
   private fun haActionsFor(entity: HaEntity): List<HaAction> {
     val domain = entity.domain
     return when (domain) {
@@ -1257,15 +1257,14 @@ internal class EmbeddedSettingsViewController(
                 append(if (record.success) "成功" else "失败")
                 append(" · ")
                 append(DateFormat.format("MM-dd HH:mm", Date(record.createdAt)))
-                append("\n")
-                append("说：")
+                append("\n输入: ")
                 append(record.input)
                 if (record.result.isNotBlank()) {
-                  append("\n回：")
+                  append("\n结果: ")
                   append(record.result)
                 }
                 if (record.error.isNotBlank()) {
-                  append("\n错：")
+                  append("\n错误: ")
                   append(record.error)
                 }
               },
@@ -1286,7 +1285,7 @@ internal class EmbeddedSettingsViewController(
           ) {
             AlertDialog.Builder(context)
               .setTitle("清空历史")
-              .setMessage("将删除全部命中记录，无法恢复。")
+              .setMessage("将删除全部命中记录, 无法恢复。")
               .setPositiveButton("清空") { _, _ ->
                 scope.launch {
                   runtime.customCommandHistoryRepository.clear()
@@ -1311,11 +1310,11 @@ internal class EmbeddedSettingsViewController(
     AlertDialog.Builder(context)
       .setTitle(record.ruleName.ifBlank { record.ruleId })
       .setMessage(
-        "类型：${if (record.ruleType == CustomCommandType.HOME_ASSISTANT) "Home Assistant" else "任意指令"}\n" +
-          "动作：${record.action}\n" +
-          "输入：${record.input}\n" +
-          "结果：${record.result.ifBlank { "-" }}\n" +
-          if (record.error.isBlank()) "" else "\n错误：${record.error}"
+        "类型: ${if (record.ruleType == CustomCommandType.HOME_ASSISTANT) "Home Assistant" else "任意指令"}\n" +
+        "输入: ${record.input}\n" +
+        "动作: ${record.action}\n" +
+        "结果: ${record.result.ifBlank { "-" }}\n" +
+        if (record.error.isBlank()) "" else "\n错误: ${record.error}"
       )
       .setPositiveButton("删除这条") { _, _ ->
         scope.launch {
@@ -1347,7 +1346,7 @@ internal class EmbeddedSettingsViewController(
       items.add(
         TextListItem(
           title = "启用黑名单",
-          summary = "命中 final ASR 后放行官方 reply，不请求 LLM",
+          summary = "命中 final ASR 后放行官方 reply, 不请求 LLM",
           hasSwitch = true,
           checked = config.asrBlacklistEnabled
         ) {
@@ -1434,7 +1433,7 @@ internal class EmbeddedSettingsViewController(
       }
       latestLlmConfig = config
       bindConfig(view, config)
-      bindLlmState(view, "入口：${sourceLabel(entrySource)}")
+      bindLlmState(view, "入口: ${sourceLabel(entrySource)}")
     }
     view.findViewById<View>(R.id.action_save_config).setOnClickListener {
       val config = readConfigFromInputs(view) ?: return@setOnClickListener
@@ -1470,7 +1469,7 @@ internal class EmbeddedSettingsViewController(
           view,
           result.fold(
             onSuccess = { it.ifBlank { "LLM 连接正常" } },
-            onFailure = { "失败：${it.message ?: it.javaClass.simpleName}" }
+            onFailure = { "失败: ${it.message ?: it.javaClass.simpleName}" }
           )
         )
       }
@@ -1657,7 +1656,7 @@ internal class EmbeddedSettingsViewController(
     }
   }
 
-  /** 最近一次保存失败的真实原因，供界面直接展示，避免只能靠抓 logcat 定位。 */
+  /** 最近一次保存失败的真实原因, 供界面直接展示, 避免只能靠抓 logcat 定位。 */
   private var lastSaveFailure: String? = null
 
   private suspend fun saveConfigBlocking(config: LlmConfig): Boolean {
@@ -1954,10 +1953,10 @@ internal class EmbeddedSettingsViewController(
     return when (snapshot.llmState) {
       "started" -> "LLM 请求中"
       "success" -> "LLM 成功"
-      "timeout" -> "LLM 超时，已回退官方"
-      "exception" -> "LLM 异常，已回退官方"
-      "runtime_unavailable" -> "运行时未就绪，已回退官方"
-      "empty_final_asr" -> "ASR 为空，未触发接管"
+      "timeout" -> "LLM 超时, 已回退官方"
+      "exception" -> "LLM 异常, 已回退官方"
+      "runtime_unavailable" -> "运行时未就绪, 已回退官方"
+      "empty_final_asr" -> "ASR 为空, 未触发接管"
       else -> "未开始"
     }
   }

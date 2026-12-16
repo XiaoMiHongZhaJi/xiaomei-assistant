@@ -12,6 +12,8 @@ data class AivsSessionState(
   val asrBlacklisted: Boolean = false,
   val asrBlacklistRuleId: String = "",
   val asrBlacklistRulePreview: String = "",
+  /** 为 true 表示该轮由自定义指令接管, 不写入会话管理。 */
+  val customCommandHandled: Boolean = false,
   val createdAt: Long = System.currentTimeMillis(),
   val updatedAt: Long = createdAt
 ) {
@@ -100,6 +102,17 @@ object AivsSessionStore {
       llmFinished = true,
       llmAnswer = null,
       llmSummary = null,
+      updatedAt = System.currentTimeMillis()
+    )
+    sessions[did] = updated
+    return updated
+  }
+
+  @Synchronized
+  fun markCustomCommandHandled(did: String): AivsSessionState? {
+    val current = sessions[did] ?: return null
+    val updated = current.copy(
+      customCommandHandled = true,
       updatedAt = System.currentTimeMillis()
     )
     sessions[did] = updated

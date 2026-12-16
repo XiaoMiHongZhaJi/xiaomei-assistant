@@ -8,6 +8,7 @@ import com.xiaomei.assistant.model.AivsAsrBlacklistRule
 import com.xiaomei.assistant.model.CustomCommandExecutor
 import com.xiaomei.assistant.model.CustomCommandMatcher
 import com.xiaomei.assistant.model.CustomCommandMatch
+import com.xiaomei.assistant.model.CustomCommandReply
 import com.xiaomei.assistant.model.CustomCommandRule
 import com.xiaomei.assistant.model.CustomCommandType
 import com.xiaomei.assistant.model.LlmConfig
@@ -1273,6 +1274,7 @@ class AivsRuntimeHook : HostHook {
                 "pattern=${rule.pattern.take(80)}"
       )
 
+      AivsSessionStore.markCustomCommandHandled(did)
       if (rule.type == CustomCommandType.HOME_ASSISTANT) {
         executeHomeAssistantCommand(did, state, customCommandMatch, container)
         return
@@ -1280,14 +1282,23 @@ class AivsRuntimeHook : HostHook {
 
       CustomCommandExecutor.executeAsync(
         customCommandMatch
-      ) { success, output, error ->
-        recordCustomCommandHistory(
+      ) { success, output, error, code ->
+        val answer = CustomCommandReply.build(
+          rule = rule,
+          success = success,
+          input = question,
+          output = output,
+          code = code,
+          errorText = error
+        )
+        completeCustomCommand(
+          did = did,
           container = container,
           rule = rule,
           input = question,
           action = CustomCommandExecutor.describeAction(customCommandMatch),
           success = success,
-          result = output,
+          answer = answer,
           error = error
         )
       }
@@ -1372,11 +1383,11 @@ class AivsRuntimeHook : HostHook {
   /**
    * 执行 Home Assistant 指令。
    *
-   * - 动作类（按下/开/关/执行）：调用服务，成功或失败都给出短句作为语音回复。
-   * - 读取类：拉取实体状态，用模板渲染后写入会话，等官方 reply 下发时替换成结果。
+   * - 动作类（按下/开/关/执行）: 调用服务, 成功或失败都给出短句作为语音回复。
+   * - 读取类: 拉取实体状态, 用模板渲染后写入会话, 等官方 reply 下发时替换成结果。
    *
-   * 两条路径都必须走 [AivsSessionStore.completeLlm]，否则 reply 替换的
-   * `llmFinished && llmAnswer 非空` 条件不成立，结果不会被朗读。
+   * 两条路径都必须走 [AivsSessionStore.completeLlm], 否则 reply 替换的
+   * `llmFinished && llmAnswer 非空` 条件不成立, 结果不会被朗读。
    */
   private fun executeHomeAssistantCommand(
     did: String,
@@ -1424,16 +1435,24 @@ class AivsRuntimeHook : HostHook {
           action = action,
           success = result.success,
           answer = answer,
-          error = result.detail
+          error = if (result.success) "" else result.detail
         )
         return@launch
       }
 
       val result = HaClient.callService(config, rule)
       val answer = if (result.success) {
-        "已执行${rule.name.ifBlank { "" }}".let { if (rule.name.isBlank()) "已执行" else it }
+        rule.replyTemplate.ifBlank {
+          CustomCommandReply.build(
+              rule = rule,
+              success = true,
+              input = match.input,
+              output = result.detail,
+              code = 0
+          )
+        }
       } else {
-        "执行失败"
+        result.message + ", " + result.detail
       }
       completeCustomCommand(
         did = did,
@@ -1637,17 +1656,21 @@ class AivsRuntimeHook : HostHook {
     return "$type: ${rule.pattern.take(120)}"
   }
 
-  // 用于记录上次对话内容，防止重复记录
+  // 用于记录上次对话内容, 防止重复记录
   private var lastContent = ""
 
   private fun persistHistory(state: AivsSessionState) {
+    if (state.customCommandHandled) {
+      HookLog.i("AIVS history persistence skipped for custom command did=${state.did} sessionId=${state.sessionId}")
+      return
+    }
     val question = state.finalAsr?.trim().orEmpty()
     val answer = state.llmAnswer?.trim().orEmpty()
     if (question.isBlank() || answer.isBlank()) {
       return
     }
     val sessionKey = "${state.did}_${state.sessionId}"
-    // 如果已经存在，说明该对话内容已被底层 Hook 或高层 Hook 持久化过，直接拦截
+    // 如果已经存在, 说明该对话内容已被底层 Hook 或高层 Hook 持久化过, 直接拦截
     if (lastContent == question + answer) {
       HookLog.w("AIVS history persistence skipped (already persisted) for finalAsr=$question, llmAnswer=$answer, key=$sessionKey")
       return

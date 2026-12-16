@@ -50,23 +50,76 @@ data class CustomCommandRule(
   val updatedAt: Long = System.currentTimeMillis(),
   /** [CustomCommandType.SHELL] 走本地 shell；[CustomCommandType.HOME_ASSISTANT] 走 HA REST。 */
   val type: String = CustomCommandType.SHELL,
-  /** HA 服务域，例如 button、switch、shell_command。 */
+  /** HA 服务域, 例如 button、switch、shell_command。 */
   val haDomain: String = "",
-  /** HA 动作名，例如 press、turn_on、turn_off、wake_win。 */
+  /** HA 动作名, 例如 press、turn_on、turn_off、wake_win。 */
   val haService: String = "",
-  /** HA 实体 id，例如 button.cat_feeder_feed_now；读取类也用它定位实体。 */
+  /** HA 实体 id, 例如 button.cat_feeder_feed_now；读取类也用它定位实体。 */
   val haEntityId: String = "",
-  /** service data 的原始 JSON，留空表示只发 entity_id。 */
+  /** service data 的原始 JSON, 留空表示只发 entity_id。 */
   val haServiceData: String = "",
-  /** 为 true 时读取实体状态并用其结果替换语音回复，而不是执行动作。 */
+  /** 为 true 时读取实体状态并用其结果替换语音回复, 而不是执行动作。 */
   val haReadState: Boolean = false,
-  /** 读取类回复模板，支持 {name}、{state}、{unit}、{attribute}。 */
-  val haReplyTemplate: String = ""
+  /**
+   * 统一回复模板, shell 与 Home Assistant 动作类共用。
+   *
+   * shell 支持 {output}、{code}、{input}；HA 动作支持 {name}、{state}、{unit}、{attribute}、{result}、{input}。
+   * 留空表示按执行结果兜底展示。
+   */
+  val replyTemplate: String = ""
 )
 
 object CustomCommandType {
   const val SHELL = "shell"
   const val HOME_ASSISTANT = "home_assistant"
+}
+
+/**
+ * 自定义指令执行结果的展示文案, shell 与 Home Assistant 动作类共用。
+ *
+ * 优先级: 成功且配置了模板 → 渲染模板；成功且结果非空 → 执行结果；
+ * 成功但结果为空 → 「程序结束, code: xxx」；失败 → 错误文案。
+ */
+object CustomCommandReply {
+
+  /** 无输出时的兜底文案, [code] 为进程退出码或 Home Assistant 成功码。 */
+  fun finished(code: Int): String = "程序结束, code: $code"
+
+  fun render(
+    template: String,
+    name: String,
+    input: String,
+    output: String,
+    code: Int
+  ): String {
+    return template
+      .replace("{name}", name)
+      .replace("{input}", input)
+      .replace("{output}", output)
+      .replace("{result}", output)
+      .replace("{code}", code.toString())
+      .trim()
+  }
+
+  fun build(
+    rule: CustomCommandRule,
+    success: Boolean,
+    input: String,
+    output: String,
+    code: Int,
+    errorText: String = ""
+  ): String {
+    if (!success) {
+      return errorText.trim().ifBlank { "执行失败" }
+    }
+    val template = rule.replyTemplate.trim()
+    val trimmedOutput = output.trim()
+    return when {
+      template.isNotBlank() -> render(template, rule.name, input, trimmedOutput, code)
+      trimmedOutput.isNotBlank() -> trimmedOutput
+      else -> finished(code)
+    }
+  }
 }
 
 internal val CustomCommandRule.isHomeAssistant: Boolean
@@ -154,7 +207,7 @@ object CustomCommandMatcher {
     if (regex) {
       val error = runCatching { Regex(trimmed) }.exceptionOrNull()
       if (error != null) {
-        return "正则表达式无效：${error.message ?: error.javaClass.simpleName}"
+        return "正则表达式无效: ${error.message ?: error.javaClass.simpleName}"
       }
     }
     return null
@@ -164,11 +217,12 @@ object CustomCommandMatcher {
 object CustomCommandExecutor {
 
   /**
-   * 执行 shell 指令。[onFinished] 在子线程回调，参数为是否成功与输出内容（截断后）。
+   * 执行 shell 指令。[onFinished] 在子线程回调, 参数为是否成功、输出内容（截断后）
+   * 与进程退出码。异常终止时退出码回传 -1。
    */
   fun executeAsync(
     match: CustomCommandMatch,
-    onFinished: ((success: Boolean, output: String, error: String) -> Unit)? = null
+    onFinished: ((success: Boolean, output: String, error: String, code: Int) -> Unit)? = null
   ) {
     Thread {
       try {
@@ -189,19 +243,20 @@ object CustomCommandExecutor {
         onFinished?.invoke(
           exitCode == 0,
           output.take(500),
-          if (exitCode == 0) "" else "exitCode=$exitCode"
+          if (exitCode == 0) "" else "exitCode=$exitCode",
+          exitCode
         )
       } catch (e: Throwable) {
         HookLog.e(
           "AIVS custom command failed, rule=${match.rule.id}",
           e
         )
-        onFinished?.invoke(false, "", e.message ?: e.javaClass.simpleName)
+        onFinished?.invoke(false, "", e.message ?: e.javaClass.simpleName, -1)
       }
     }.start()
   }
 
-  /** 供历史记录展示的动作摘要，隐藏完整命令行里的敏感参数。 */
+  /** 供历史记录展示的动作摘要, 隐藏完整命令行里的敏感参数。 */
   fun describeAction(match: CustomCommandMatch): String {
     val rule = match.rule
     if (rule.type == CustomCommandType.HOME_ASSISTANT) {
@@ -270,7 +325,7 @@ object AivsAsrBlacklistMatcher {
     if (regex) {
       val error = runCatching { Regex(trimmed) }.exceptionOrNull()
       if (error != null) {
-        return "正则表达式无效：${error.message ?: error.javaClass.simpleName}"
+        return "正则表达式无效: ${error.message ?: error.javaClass.simpleName}"
       }
     }
     return null
@@ -394,7 +449,7 @@ data class ModuleDiagnostics(
   val hostPackage: String = "com.mi.health",
   val hostVersion: String = "3.55.0 (355000)",
   val officialAsr: String = "由小米运动健康提供",
-  val replyPipeline: String = "复用官方 AIVS/ASR，仅接管官方 reply 并替换为自定义 LLM",
+  val replyPipeline: String = "复用官方 AIVS/ASR, 仅接管官方 reply 并替换为自定义 LLM",
   val hostEntry: String = "我的页面 -> 我的路线库上方",
   val hookStatus: String = "等待 3.55.0 宿主注入与 AIVS 链路验证",
   val lastError: String = "",

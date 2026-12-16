@@ -23,7 +23,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-/** Home Assistant 实体快照，只保留指令执行需要的字段。 */
+/** Home Assistant 实体快照, 只保留指令执行需要的字段。 */
 data class HaEntity(
   val entityId: String,
   val state: String,
@@ -34,10 +34,10 @@ data class HaEntity(
 ) {
   val domain: String get() = entityId.substringBefore('.', "")
 
-  /** 展示名优先用 friendly_name，缺失时退回 entity_id。 */
+  /** 展示名优先用 friendly_name, 缺失时退回 entity_id。 */
   val displayName: String get() = friendlyName.ifBlank { entityId }
 
-  /** 带单位的当前值，例如 26 °C。 */
+  /** 带单位的当前值, 例如 26 °C。 */
   val displayState: String
     get() = when {
       state.isBlank() -> ""
@@ -47,14 +47,14 @@ data class HaEntity(
     }
 }
 
-/** 服务调用结果。[message] 是给用户看的短句，[detail] 留给日志与历史记录。 */
+/** 服务调用结果。[message] 是给用户看的短句, [detail] 留给日志与历史记录。 */
 data class HaCallResult(
   val success: Boolean,
   val message: String,
   val detail: String = ""
 )
 
-/** 读取实体的结果，读取失败时 [message] 可直接作为兜底语音文案。 */
+/** 读取实体的结果, 读取失败时 [message] 可直接作为兜底语音文案。 */
 data class HaReadResult(
   val success: Boolean,
   val entity: HaEntity? = null,
@@ -65,7 +65,7 @@ data class HaReadResult(
 /**
  * Home Assistant REST API 客户端。
  *
- * 端点与认证按官方文档实现（默认端口 8123，`Authorization: Bearer <token>`）：
+ * 端点与认证按官方文档实现（默认端口 8123, `Authorization: Bearer <token>`）: 
  * - `GET /api/states` 列出全部实体
  * - `GET /api/states/<entity_id>` 读取单个实体
  * - `POST /api/services/<domain>/<service>` 调用动作
@@ -75,7 +75,7 @@ data class HaReadResult(
 object HaClient {
 
   /**
-   * 超时必须短于语音侧 REPLY_DELAY_TIMEOUT_MS（6 秒），否则官方回复会先被放行走掉，
+   * 超时必须短于语音侧 REPLY_DELAY_TIMEOUT_MS（6 秒）, 否则官方回复会先被放行走掉, 
    * 读取结果来不及替换。本地局域网请求通常几十毫秒即可返回。
    */
   private const val HTTP_TIMEOUT_SECONDS = 4L
@@ -99,7 +99,7 @@ object HaClient {
   }
 
   /**
-   * 规范化用户填写的地址：允许只填 IP:端口，自动补 http://，并去掉结尾斜杠。
+   * 规范化用户填写的地址: 允许只填 IP:端口, 自动补 http://, 并去掉结尾斜杠。
    */
   fun normalizeBaseUrl(raw: String): String {
     val trimmed = raw.trim()
@@ -114,7 +114,7 @@ object HaClient {
     return withScheme.trimEnd('/')
   }
 
-  /** 拉取全部实体，用于设置界面的对象选择列表。 */
+  /** 拉取全部实体, 用于设置界面的对象选择列表。 */
   suspend fun listEntities(config: LlmConfig): Result<List<HaEntity>> = withContext(Dispatchers.IO) {
     runCatching {
       val body = executeGet(config, "/api/states")
@@ -126,7 +126,7 @@ object HaClient {
     }
   }
 
-  /** 探测连接是否可用，返回一句给用户看的结论。 */
+  /** 探测连接是否可用, 返回一句给用户看的结论。 */
   suspend fun probe(config: LlmConfig): String = withContext(Dispatchers.IO) {
     val base = normalizeBaseUrl(config.homeAssistantBaseUrl)
     if (base.isBlank()) {
@@ -138,8 +138,8 @@ object HaClient {
     runCatching {
       executeGet(config, "/api/")
     }.fold(
-      onSuccess = { "连接成功：$base" },
-      onFailure = { "连接失败：${describeError(it)}" }
+      onSuccess = { "连接成功: $base" },
+      onFailure = { "连接失败: ${describeError(it)}" }
     )
   }
 
@@ -164,7 +164,7 @@ object HaClient {
     )
   }
 
-  /** 调用动作，例如 button/press、switch/turn_on、shell_command/wake_win。 */
+  /** 调用动作, 例如 button/press、switch/turn_on、shell_command/wake_win。 */
   suspend fun callService(config: LlmConfig, rule: CustomCommandRule): HaCallResult = withContext(Dispatchers.IO) {
     val domain = rule.haDomain.trim()
     val service = rule.haService.trim()
@@ -188,11 +188,11 @@ object HaClient {
   /**
    * 渲染读取类指令的语音文案。
    *
-   * 模板支持 {name}、{state}、{unit}、{input}，以及任意属性名占位（例如 {battery}）；
+   * 模板支持 {name}、{state}、{unit}、{input}, 以及任意属性名占位（例如 {battery}）；
    * 模板为空时用「名称 当前值+单位」。
    */
   fun renderReadReply(rule: CustomCommandRule, entity: HaEntity, input: String): String {
-    val template = rule.haReplyTemplate.trim()
+    val template = rule.replyTemplate.trim()
     if (template.isBlank()) {
       return "${entity.displayName} ${entity.displayState}".trim()
     }
@@ -258,7 +258,7 @@ object HaClient {
           404 -> "对象不存在"
           else -> "HTTP ${response.code}"
         }
-        throw IOException("$reason${body.take(200).let { if (it.isBlank()) "" else "：$it" }}")
+        throw IOException("$reason${body.take(200).let { if (it.isBlank()) "" else ": $it" }}")
       }
       return body
     }
@@ -295,7 +295,7 @@ object HaClient {
     return when {
       message.contains("Cleartext", ignoreCase = true) ||
         message.contains("cleartext", ignoreCase = true) ->
-        "宿主禁止明文 HTTP，请确认地址为 http:// 且已重装模块后重启宿主应用"
+        "宿主禁止明文 HTTP, 请确认地址为 http:// 且已重装模块后重启宿主应用"
       error is IOException -> message.ifBlank { "网络不可达" }
       else -> message.ifBlank { error.javaClass.simpleName }
     }

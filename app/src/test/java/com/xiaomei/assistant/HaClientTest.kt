@@ -57,7 +57,7 @@ class HaClientTest {
       name = "温度",
       pattern = "当前温度",
       type = "home_assistant",
-      haReplyTemplate = "现在{name}是{state}{unit}"
+      replyTemplate = "现在{name}是{state}{unit}"
     )
 
     assertThat(HaClient.renderReadReply(rule, entity(state = "26", unit = "°C"), "当前温度多少"))
@@ -71,7 +71,7 @@ class HaClientTest {
       name = "湿度",
       pattern = "湿度",
       type = "home_assistant",
-      haReplyTemplate = "{name} {battery} 电量，值 {state}{unit}"
+      replyTemplate = "{name} {battery} 电量，值 {state}{unit}"
     )
     val entity = entity(state = "45", unit = "%").copy(attributes = mapOf("battery" to "88"))
 
