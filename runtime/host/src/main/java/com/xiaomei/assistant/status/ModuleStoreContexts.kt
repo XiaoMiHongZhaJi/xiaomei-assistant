@@ -25,6 +25,39 @@ internal object ModuleStoreContexts {
     }.getOrNull()
   }
 
+  /**
+   * 判定当前代码是否跑在宿主进程。
+   *
+   * Hook 宿主与模块 App 各持一份本类，静态标记会因 ClassLoader 隔离而误判，
+   * 因此以真实进程名为准，包名与静态标记兜底。
+   */
+  fun isHostProcess(): Boolean {
+    val processName = currentProcessName()
+    val hostPackage = HostSettingsNavigation.hostPackageName
+    if (!processName.isNullOrBlank()) {
+      return processName == hostPackage || processName.startsWith("$hostPackage:")
+    }
+    val packageName = currentApplicationOnly()?.packageName
+    if (!packageName.isNullOrBlank()) {
+      return packageName != HostSettingsNavigation.modulePackageName
+    }
+    return runCatching { com.xiaomei.assistant.runtime.StartupInfo.isInHostProcess() }
+      .getOrDefault(false)
+  }
+
+  private fun currentProcessName(): String? {
+    return runCatching {
+      val clazz = Class.forName("android.app.ActivityThread")
+      val activityThread = clazz.getMethod("currentActivityThread").invoke(null)
+      val application = clazz.getMethod("getApplication").invoke(activityThread)
+      (application as? Context)?.packageName
+    }.getOrNull()
+      ?: runCatching {
+        val clazz = Class.forName("android.app.Application")
+        clazz.getMethod("getProcessName").invoke(null) as? String
+      }.getOrNull()
+  }
+
   fun resolveModuleContext(context: Context): Context? {
     if (context.packageName == HostSettingsNavigation.modulePackageName) {
       return context

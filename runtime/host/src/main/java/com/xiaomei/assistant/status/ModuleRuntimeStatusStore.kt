@@ -20,7 +20,14 @@ object ModuleRuntimeStatusStore {
   private const val suffixLastHookTimeMillis = "last_hook_time_millis"
   private const val suffixMatchedTarget = "matched_target"
 
+  private val memoryLock = Any()
+  @Volatile private var memorySnapshot: ModuleRuntimeSnapshot? = null
+
   fun read(context: Context): ModuleRuntimeSnapshot {
+    if (!ModuleStoreContexts.isHostProcess()) {
+      // 模块进程只提供内存只读快照，权威副本始终留在宿主。
+      return synchronized(memoryLock) { memorySnapshot } ?: ModuleRuntimeSnapshot()
+    }
     val prefs = context.getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
     val hostPackage = prefs.getString(keyHostPackage, "com.mi.health").orEmpty()
     return ModuleRuntimeSnapshot(
@@ -97,6 +104,11 @@ object ModuleRuntimeStatusStore {
     hostPackage: String,
     status: ModuleProcessStatus
   ) {
+    applyInMemory(hostPackage, status)
+    if (!ModuleStoreContexts.isHostProcess()) {
+      Log.i(tag, "Runtime status kept in memory only channel=${status.channel} process=${status.processName}")
+      return
+    }
     context.getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
       .edit()
       .putString(keyHostPackage, hostPackage)
@@ -107,6 +119,10 @@ object ModuleRuntimeStatusStore {
   }
 
   fun write(context: Context, snapshot: ModuleRuntimeSnapshot) {
+    synchronized(memoryLock) { memorySnapshot = snapshot }
+    if (!ModuleStoreContexts.isHostProcess()) {
+      return
+    }
     val prefs = context.getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
     prefs.edit()
       .putString(keyHostPackage, snapshot.hostPackage)
@@ -116,6 +132,19 @@ object ModuleRuntimeStatusStore {
         writeProcessStatus(this, snapshot.ignoredProcess)
       }
       .apply()
+  }
+
+  /** 模块进程收到宿主推送后只刷新内存快照。 */
+  private fun applyInMemory(hostPackage: String, status: ModuleProcessStatus) {
+    synchronized(memoryLock) {
+      val current = memorySnapshot ?: ModuleRuntimeSnapshot()
+      memorySnapshot = current.copy(
+        hostPackage = hostPackage,
+        mainProcess = if (status.channel == CHANNEL_MAIN) status else current.mainProcess,
+        deviceProcess = if (status.channel == CHANNEL_DEVICE) status else current.deviceProcess,
+        ignoredProcess = if (status.channel == CHANNEL_IGNORED) status else current.ignoredProcess
+      )
+    }
   }
 
   private fun readProcessStatus(

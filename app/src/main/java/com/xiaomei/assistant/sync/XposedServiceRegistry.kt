@@ -129,6 +129,9 @@ object XposedServiceRegistry {
 
   fun isBound(): Boolean = serviceState.value != null
 
+  /** 供界面展示的框架名；未绑定时返回空串。 */
+  fun frameworkName(): String = runCatching { serviceState.value?.frameworkName.orEmpty() }.getOrDefault("")
+
   fun serviceFlow(): StateFlow<XposedService?> = serviceState
 }
 

@@ -12,12 +12,15 @@ import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
 import com.xiaomei.assistant.host.HostSettingsNavigation
 import com.xiaomei.assistant.host.SettingsLaunchHelper
 import com.xiaomei.assistant.status.ModuleProcessStatus
 import com.xiaomei.assistant.status.ModuleRuntimeSnapshot
 import com.xiaomei.assistant.status.ModuleRuntimeStatusStore
+import com.xiaomei.assistant.sync.XposedServiceRegistry
 import java.util.Date
+import kotlinx.coroutines.launch
 
 class MainActivity : AppCompatActivity() {
 
@@ -46,6 +49,11 @@ class MainActivity : AppCompatActivity() {
     versionText.text = BuildConfig.VERSION_NAME
     activationCard.setOnClickListener {
       openLsposedManager()
+    }
+    lifecycleScope.launch {
+      XposedServiceRegistry.serviceFlow().collect {
+        updateActivationStatus()
+      }
     }
   }
 
@@ -111,8 +119,9 @@ class MainActivity : AppCompatActivity() {
 
   private fun updateActivationStatus() {
     val status = ModuleRuntimeStatusStore.read(this)
+    val frameworkBound = XposedServiceRegistry.isBound()
     val state = when {
-      status.isActivated -> ActivationUiState(
+      status.isActivated || frameworkBound -> ActivationUiState(
         background = R.drawable.bg_green_solid,
         icon = R.drawable.ic_success_white,
         title = getString(R.string.status_activated),
@@ -144,10 +153,18 @@ class MainActivity : AppCompatActivity() {
       .filter { it.isActivated }
       .joinToString(" / ") { it.processName.ifBlank { TargetPackages.hostPackage } }
       .ifBlank { TargetPackages.hostPackage }
+    val lastHookTime = maxOf(
+      status.mainProcess.lastHookTimeMillis,
+      status.deviceProcess.lastHookTimeMillis
+    )
+    if (lastHookTime <= 0L) {
+      val framework = XposedServiceRegistry.frameworkName().ifBlank { "LSPosed" }
+      return getString(R.string.status_activated_desc_framework, framework, process)
+    }
     return getString(
       R.string.status_activated_desc_template,
       process,
-      formatTimestamp(maxOf(status.mainProcess.lastHookTimeMillis, status.deviceProcess.lastHookTimeMillis))
+      formatTimestamp(lastHookTime)
     )
   }
 

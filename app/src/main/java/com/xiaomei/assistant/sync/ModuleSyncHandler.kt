@@ -32,8 +32,9 @@ internal object ModuleSyncHandler {
     when (action) {
       ModuleSyncContract.actionSyncRuntimeProcessStatus -> {
         val status = json.decodeFromString(ModuleProcessStatus.serializer(), payload)
+        // 宿主是唯一权威：模块只刷新内存快照，不落盘，避免模块侧出现第二份副本。
         ModuleRuntimeStatusStore.applyProcessStatus(appContext, status.hostPackage, status)
-        Log.i("XiaoMeiHook", "ModuleSyncHandler stored runtime status process=${status.processName}")
+        Log.i("XiaoMeiHook", "ModuleSyncHandler applied runtime status in memory process=${status.processName}")
       }
 
       ModuleSyncContract.actionSyncAivsDebugSnapshot -> {
@@ -41,8 +42,8 @@ internal object ModuleSyncHandler {
         AivsDebugSnapshotStore.write(appContext, snapshot)
         Log.i(
           "XiaoMeiHook",
-          "ModuleSyncHandler stored AIVS snapshot did=${snapshot.did} session=${snapshot.sessionId} " +
-            "event=${snapshot.lastEvent} hook=${snapshot.lastHookPoint}"
+          "ModuleSyncHandler applied AIVS snapshot in memory did=${snapshot.did} " +
+            "session=${snapshot.sessionId} event=${snapshot.lastEvent} hook=${snapshot.lastHookPoint}"
         )
       }
 

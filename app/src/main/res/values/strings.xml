@@ -22,6 +22,7 @@
   <string name="status_not_activated">未激活</string>
   <string name="status_not_activated_desc">未检测到 com.mi.health 注入回执，点此可直接打开 LSPosed。</string>
   <string name="status_activated_desc_template">%1$s 已注入，最近回执 %2$s</string>
+  <string name="status_activated_desc_framework">%1$s 已连接，等待 %2$s 注入回执。</string>
   <string name="status_partial_desc_template">最近回执 %1$s，状态：%2$s</string>
   <string name="status_partial_desc_fallback">宿主已进入，但可用 hook 尚未稳定完成</string>
   <string name="action_failed">操作失败</string>

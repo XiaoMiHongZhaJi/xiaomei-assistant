@@ -1,10 +1,12 @@
 ﻿package com.xiaomei.assistant.status
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.util.Log
 import com.xiaomei.assistant.bridge.ModuleSyncServiceClient
 import kotlinx.serialization.Serializable
 
+@SuppressLint("UnsafeOptInUsageError")
 @Serializable
 data class AivsDebugSnapshot(
   val did: String = "",
@@ -60,6 +62,10 @@ object AivsDebugSnapshotStore {
   private const val keyLastUpdatedTimeMillis = "last_updated_time_millis"
 
   fun read(context: Context): AivsDebugSnapshot {
+    if (!ModuleStoreContexts.isHostProcess()) {
+      // 模块进程只提供内存只读快照，权威副本始终留在宿主。
+      return synchronized(hookSnapshotLock) { hookSnapshot }
+    }
     val prefs = context.getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
     return AivsDebugSnapshot(
       did = prefs.getString(keyDid, "").orEmpty(),
@@ -260,6 +266,11 @@ object AivsDebugSnapshotStore {
   }
 
   fun write(context: Context, snapshot: AivsDebugSnapshot) {
+    synchronized(hookSnapshotLock) { hookSnapshot = snapshot }
+    if (!ModuleStoreContexts.isHostProcess()) {
+      Log.i(tag, "AIVS debug snapshot kept in memory only did=${snapshot.did}")
+      return
+    }
     context.getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
       .edit()
       .putString(keyDid, snapshot.did)
