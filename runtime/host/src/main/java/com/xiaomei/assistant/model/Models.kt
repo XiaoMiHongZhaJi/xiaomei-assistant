@@ -106,17 +106,16 @@ object CustomCommandReply {
     success: Boolean,
     input: String,
     output: String,
-    code: Int,
-    errorText: String = ""
+    code: Int = 0,
+    error: String = ""
   ): String {
     if (!success) {
-      return errorText.trim().ifBlank { "执行失败" }
+      return "执行失败: " + output.ifBlank { error.ifBlank { "-" } }
     }
-    val template = rule.replyTemplate.trim()
-    val trimmedOutput = output.trim()
+    val template = rule.replyTemplate
     return when {
-      template.isNotBlank() -> render(template, rule.name, input, trimmedOutput, code)
-      trimmedOutput.isNotBlank() -> trimmedOutput
+      template.isNotBlank() -> render(template, rule.name, input, output, code)
+      output.isNotBlank() -> output
       else -> finished(code)
     }
   }
@@ -242,8 +241,8 @@ object CustomCommandExecutor {
 
         onFinished?.invoke(
           exitCode == 0,
-          output.take(500),
-          if (exitCode == 0) "" else "exitCode=$exitCode",
+          output.take(5000).trim(),
+          if (exitCode == 0) "" else "exitCode: $exitCode",
           exitCode
         )
       } catch (e: Throwable) {

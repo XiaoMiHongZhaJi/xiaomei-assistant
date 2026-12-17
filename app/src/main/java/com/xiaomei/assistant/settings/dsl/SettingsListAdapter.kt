@@ -10,6 +10,7 @@ sealed interface SettingsListItem {
 data class TextListItem(
   val title: String,
   val summary: String? = null,
+  val singleLine: String? = null,
   val value: String? = null,
   val enabled: Boolean = true,
   val hasSwitch: Boolean = false,
@@ -59,7 +60,15 @@ class SettingsListAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
   override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
     when (val item = items[position]) {
       is TextListItem -> (holder.itemView as TitleValueCell).apply {
-        bind(item.title, item.summary, item.value, item.hasSwitch, item.checked, item.divider)
+        bind(
+          title = item.title,
+          summary = item.summary,
+          singleLine = item.singleLine,
+          value = item.value,
+          hasSwitch = item.hasSwitch,
+          checked = item.checked,
+          divider = item.divider
+        )
         isEnabled = item.enabled
         alpha = if (item.enabled) 1f else 0.45f
         setOnClickListener(if (item.enabled && item.onClick != null) View.OnClickListener(item.onClick) else null)

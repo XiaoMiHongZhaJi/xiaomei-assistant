@@ -77,7 +77,7 @@ class CustomCommandHistoryRepository(
   suspend fun append(record: CustomCommandHistoryRecord) {
     val trimmed = record.copy(
       input = record.input.take(500),
-      result = record.result.take(1000),
+      result = record.result.take(5000),
       error = record.error.take(500)
     )
     mutex.withLock {

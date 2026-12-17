@@ -17,6 +17,7 @@ import androidx.appcompat.widget.AppCompatTextView
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.res.ResourcesCompat
 import com.xiaomei.assistant.R
+import androidx.core.view.isVisible
 
 internal fun Context.dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
 
@@ -29,6 +30,7 @@ class TitleValueCell(context: Context) : FrameLayout(context) {
   private var drawDivider = true
   private val titleView = TextView(context)
   private val summaryView = TextView(context)
+  private val singleLineTextView = TextView(context)
   private val valueView = TextView(context)
   private val switchView = SwitchCompat(context)
 
@@ -54,6 +56,14 @@ class TitleValueCell(context: Context) : FrameLayout(context) {
       gravity = Gravity.START
       visibility = GONE
     }
+    singleLineTextView.apply {
+      setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f)
+      setTextColor(ResourcesCompat.getColor(resources, R.color.thirdTextColor, context.theme))
+      gravity = Gravity.START
+      visibility = GONE
+      maxLines = 1
+      ellipsize = TextUtils.TruncateAt.END
+    }
     valueView.apply {
       setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f)
       setTextColor(ResourcesCompat.getColor(resources, R.color.colorAccent, context.theme))
@@ -67,14 +77,17 @@ class TitleValueCell(context: Context) : FrameLayout(context) {
     }
     addView(titleView)
     addView(summaryView)
+    addView(singleLineTextView)
     addView(valueView)
     addView(switchView)
   }
 
-  fun bind(title: String, summary: String?, value: String?, hasSwitch: Boolean, checked: Boolean, divider: Boolean) {
+  fun bind(title: String, summary: String?, singleLine: String?, value: String?, hasSwitch: Boolean, checked: Boolean, divider: Boolean) {
     titleView.text = title
     summaryView.text = summary.orEmpty()
     summaryView.visibility = if (summary.isNullOrEmpty()) GONE else VISIBLE
+    singleLineTextView.text = singleLine.orEmpty()
+    singleLineTextView.visibility = if (singleLine.isNullOrEmpty()) GONE else VISIBLE
     valueView.text = value.orEmpty()
     valueView.visibility = if (value.isNullOrEmpty() || hasSwitch) GONE else VISIBLE
     switchView.visibility = if (hasSwitch) VISIBLE else GONE
@@ -86,14 +99,20 @@ class TitleValueCell(context: Context) : FrameLayout(context) {
 
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
     val width = MeasureSpec.getSize(widthMeasureSpec)
-    val titleRight = if (valueView.visibility == VISIBLE || switchView.visibility == VISIBLE) dp(118) else dp(21)
+    val titleRight = if (valueView.isVisible || switchView.isVisible) dp(118) else dp(21)
     val titleWidth = width - dp(21) - titleRight
+    val detailWidth = (width - dp(21) - dp(70)).coerceAtLeast(0)
+
     titleView.measure(
       MeasureSpec.makeMeasureSpec(titleWidth.coerceAtLeast(0), MeasureSpec.AT_MOST),
       MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
     )
     summaryView.measure(
-      MeasureSpec.makeMeasureSpec((width - dp(21) - dp(70)).coerceAtLeast(0), MeasureSpec.AT_MOST),
+      MeasureSpec.makeMeasureSpec(detailWidth, MeasureSpec.AT_MOST),
+      MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+    )
+    singleLineTextView.measure(
+      MeasureSpec.makeMeasureSpec(detailWidth, MeasureSpec.AT_MOST),
       MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
     )
     valueView.measure(
@@ -104,8 +123,18 @@ class TitleValueCell(context: Context) : FrameLayout(context) {
       MeasureSpec.makeMeasureSpec((width - dp(44)).coerceAtLeast(0), MeasureSpec.AT_MOST),
       MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
     )
-    val contentHeight = if (summaryView.visibility == VISIBLE) {
-      dp(10) + titleView.measuredHeight + dp(4) + summaryView.measuredHeight + dp(6)
+
+    val hasSummary = summaryView.isVisible
+    val hasSingleLine = singleLineTextView.isVisible
+    val contentHeight = if (hasSummary || hasSingleLine) {
+      var h = dp(10) + titleView.measuredHeight + dp(6)
+      if (hasSummary) {
+        h += dp(4) + summaryView.measuredHeight
+      }
+      if (hasSingleLine) {
+        h += dp(4) + singleLineTextView.measuredHeight
+      }
+      h
     } else {
       titleView.measuredHeight
     }
@@ -114,11 +143,33 @@ class TitleValueCell(context: Context) : FrameLayout(context) {
 
   override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
     val titleLeft = dp(21)
-    if (summaryView.visibility == VISIBLE) {
+    val hasSummary = summaryView.isVisible
+    val hasSingleLine = singleLineTextView.isVisible
+
+    if (hasSummary || hasSingleLine) {
       val titleTop = dp(10)
       titleView.layout(titleLeft, titleTop, titleLeft + titleView.measuredWidth, titleTop + titleView.measuredHeight)
-      val summaryTop = titleTop + titleView.measuredHeight + dp(4)
-      summaryView.layout(titleLeft, summaryTop, titleLeft + summaryView.measuredWidth, summaryTop + summaryView.measuredHeight)
+
+      var currentTop = titleTop + titleView.measuredHeight
+      if (hasSummary) {
+        currentTop += dp(4)
+        summaryView.layout(
+          titleLeft,
+          currentTop,
+          titleLeft + summaryView.measuredWidth,
+          currentTop + summaryView.measuredHeight
+        )
+        currentTop += summaryView.measuredHeight
+      }
+      if (hasSingleLine) {
+        currentTop += dp(4)
+        singleLineTextView.layout(
+          titleLeft,
+          currentTop,
+          titleLeft + singleLineTextView.measuredWidth,
+          currentTop + singleLineTextView.measuredHeight
+        )
+      }
     } else {
       val titleTop = (height - titleView.measuredHeight) / 2
       titleView.layout(titleLeft, titleTop, titleLeft + titleView.measuredWidth, titleTop + titleView.measuredHeight)

@@ -496,12 +496,43 @@ internal class EmbeddedSettingsViewController(
               title = rule.name.ifBlank {
                 rule.pattern
               },
-              summary = customCommandRuleSummary(rule, true),
-              value = if (rule.enabled) {
-                "启用"
-              } else {
-                "停用"
+              summary = buildString {
+                if (rule.type == CustomCommandType.HOME_ASSISTANT) {
+                  append("HA ")
+                  append(
+                    if (rule.haReadState) {
+                      if (rule.haEntityId.contains(".")) {
+                        rule.haEntityId.split(".")[0]
+                      } else {
+                        rule.haEntityId
+                      }
+                    } else {
+                      rule.haDomain
+                    }
+                  )
+                  append(" · ")
+                }
+                append(
+                  if (rule.regex) {
+                    if (rule.contains) {
+                      "正则包含"
+                    } else {
+                      "正则全匹配"
+                    }
+                  } else {
+                    if (rule.contains) {
+                      "关键词包含"
+                    } else {
+                      "关键词等于"
+                    }
+                  }
+                )
+                if (rule.pattern.isNotBlank()) {
+                  append(" · ")
+                  append(rule.pattern)
+                }
               },
+              value = if (rule.enabled) "启用" else "停用",
               hasSwitch = true,
               checked = rule.enabled,
               divider =
@@ -532,7 +563,8 @@ internal class EmbeddedSettingsViewController(
       if (rule.haReadState) {
         "读取对象: ${rule.haEntityId}"
       } else {
-        "调用动作: ${rule.haDomain}.${rule.haService} ${rule.haEntityId}".trim()
+        "调用动作: ${rule.haDomain}.${rule.haService}\n" +
+        "调用对象: ${rule.haEntityId}"
       }
     } else {
       "执行指令: ${rule.command}"
@@ -540,12 +572,28 @@ internal class EmbeddedSettingsViewController(
 
     AlertDialog.Builder(context)
       .setTitle("自定义指令")
-      .setMessage(
-        "${rule.name}\n" +
-                "${customCommandRuleSummary(rule)}\n" +
-                "匹配规则: ${rule.pattern}\n" +
-                actionText
-      )
+      .setMessage(buildString {
+        append("规则名称: ${rule.name}\n")
+        append("规则类型: ${if (rule.type == CustomCommandType.HOME_ASSISTANT) "Home Assistant" else "任意指令"}\n")
+        append("匹配方式: " +
+          if (rule.regex) {
+            if (rule.contains) {
+              "正则包含"
+            } else {
+              "正则全匹配"
+            }
+          } else {
+            if (rule.contains) {
+              "关键词包含"
+            } else {
+              "关键词等于"
+            }
+          }
+          + "\n"
+        )
+        append("匹配规则: ${rule.pattern}\n")
+        append(actionText)
+      })
       .setPositiveButton("编辑") { _, _ ->
         if (rule.type == CustomCommandType.HOME_ASSISTANT) {
           showHomeAssistantRuleEditor(rule, onChanged)
@@ -789,46 +837,6 @@ internal class EmbeddedSettingsViewController(
         }
       }
       .show()
-  }
-
-  private fun customCommandRuleSummary(rule: CustomCommandRule, showPattern: Boolean = false): String {
-    return buildString {
-
-      if (rule.type == CustomCommandType.HOME_ASSISTANT) {
-        append(if (rule.haReadState) "HA 读取" else "HA 操作")
-        append(" · ")
-        append(
-          if (rule.haReadState) {
-            rule.haEntityId
-          } else {
-            "${rule.haDomain}.${rule.haService}"
-          }
-        )
-      } else {
-        append("任意指令")
-        append(" · ")
-        append(
-          if (rule.regex) {
-            if (rule.contains) {
-              "正则包含"
-            } else {
-              "正则全匹配"
-            }
-          } else {
-            if (rule.contains) {
-              "关键词包含"
-            } else {
-              "关键词等于"
-            }
-          }
-        )
-      }
-
-      if (showPattern && rule.pattern.isNotBlank()) {
-        append(" · ")
-        append(rule.pattern)
-      }
-    }
   }
 
   private fun haConfigSummary(config: LlmConfig): String {
@@ -1254,20 +1262,13 @@ internal class EmbeddedSettingsViewController(
             TextListItem(
               title = record.ruleName.ifBlank { record.ruleId },
               summary = buildString {
-                append(if (record.success) "成功" else "失败")
+                append(if (record.success) "执行成功" else "执行失败")
                 append(" · ")
-                append(DateFormat.format("MM-dd HH:mm", Date(record.createdAt)))
-                append("\n输入: ")
-                append(record.input)
-                if (record.result.isNotBlank()) {
-                  append("\n结果: ")
-                  append(record.result)
-                }
-                if (record.error.isNotBlank()) {
-                  append("\n错误: ")
-                  append(record.error)
-                }
+                append(DateFormat.format("yyyy-MM-dd HH:mm", Date(record.createdAt)))
+                append("\n输入: ${record.input}")
+                append("\n动作: ${record.action.take(500)}")
               },
+              singleLine = if (record.result.isNotBlank()) "结果: ${record.result.trim()}" else null,
               divider = index != records.lastIndex
             ) {
               showHistoryRecordActions(record) {
@@ -1313,8 +1314,7 @@ internal class EmbeddedSettingsViewController(
         "类型: ${if (record.ruleType == CustomCommandType.HOME_ASSISTANT) "Home Assistant" else "任意指令"}\n" +
         "输入: ${record.input}\n" +
         "动作: ${record.action}\n" +
-        "结果: ${record.result.ifBlank { "-" }}\n" +
-        if (record.error.isBlank()) "" else "\n错误: ${record.error}"
+        "结果: ${record.result}\n" + record.error
       )
       .setPositiveButton("删除这条") { _, _ ->
         scope.launch {

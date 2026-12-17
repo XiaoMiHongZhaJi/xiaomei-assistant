@@ -1289,7 +1289,7 @@ class AivsRuntimeHook : HostHook {
           input = question,
           output = output,
           code = code,
-          errorText = error
+          error = error
         )
         completeCustomCommand(
           did = did,
@@ -1447,8 +1447,7 @@ class AivsRuntimeHook : HostHook {
               rule = rule,
               success = true,
               input = match.input,
-              output = result.detail,
-              code = 0
+              output = result.detail
           )
         }
       } else {
@@ -1480,14 +1479,9 @@ class AivsRuntimeHook : HostHook {
     AivsSessionStore.completeLlm(did, answer, answer)
     val sessionId = AivsSessionStore.get(did)?.sessionId ?: -1
     if (success) {
-      AivsDebugSnapshotStore.reportLlmSuccess(did, sessionId, answer)
+      AivsDebugSnapshotStore.reportLlmSuccess(did, sessionId, answer.take(200))
     } else {
-      AivsDebugSnapshotStore.reportLlmFailure(
-        did = did,
-        sessionId = sessionId,
-        reason = "custom_command_failed",
-        error = error.take(200)
-      )
+      AivsDebugSnapshotStore.reportLlmSuccess(did, sessionId, error.take(200))
     }
     recordCustomCommandHistory(
       container = container,
