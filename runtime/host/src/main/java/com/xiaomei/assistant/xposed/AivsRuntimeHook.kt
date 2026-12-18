@@ -2,6 +2,7 @@
 
 import com.xiaomei.assistant.runtime.RuntimeContainer
 import com.xiaomei.assistant.data.CustomCommandHistoryRecord
+import com.xiaomei.assistant.data.OfficialReplyHistoryRecord
 import com.xiaomei.assistant.homeassistant.HaClient
 import com.xiaomei.assistant.model.AivsAsrBlacklistMatcher
 import com.xiaomei.assistant.model.AivsAsrBlacklistRule
@@ -453,7 +454,7 @@ class AivsRuntimeHook : HostHook {
                   val decision = evaluateReplacement(did, instructions)
                   if (!decision.shouldReplace) {
                     if (decision.logFallback) {
-                      AivsDebugSnapshotStore.reportOfficialReply(
+                      reportOfficialReply(
                         did = did,
                         sessionId = decision.state?.sessionId ?: -1,
                         reason = decision.reason,
@@ -466,7 +467,7 @@ class AivsRuntimeHook : HostHook {
                   val answer = decision.answer ?: return
                   val replacedCount = rewriteTextPayloads(instructions, answer)
                   if (replacedCount <= 0) {
-                    AivsDebugSnapshotStore.reportOfficialReply(
+                    reportOfficialReply(
                       did = did,
                       sessionId = decision.state?.sessionId ?: -1,
                       reason = "no_mutated_text_payload",
@@ -492,7 +493,7 @@ class AivsRuntimeHook : HostHook {
                   val pending = pendingReplacement.get() ?: return
                   pendingReplacement.remove()
                   if (param.throwable != null) {
-                    AivsDebugSnapshotStore.reportOfficialReply(
+                    reportOfficialReply(
                       did = pending.did,
                       sessionId = AivsSessionStore.get(pending.did)?.sessionId ?: -1,
                       reason = "host_method_threw",
@@ -615,7 +616,7 @@ class AivsRuntimeHook : HostHook {
                   val decision = evaluateLowLevelReplacement(did, instruction)
                   if (!decision.shouldReplace) {
                     if (decision.logFallback) {
-                      AivsDebugSnapshotStore.reportOfficialReply(
+                      reportOfficialReply(
                         did = did,
                         sessionId = decision.state?.sessionId ?: -1,
                         reason = decision.reason,
@@ -628,7 +629,7 @@ class AivsRuntimeHook : HostHook {
                   val answer = decision.answer ?: return
                   val replacedCount = rewriteLowLevelTextPayload(instruction, answer)
                   if (replacedCount <= 0) {
-                    AivsDebugSnapshotStore.reportOfficialReply(
+                    reportOfficialReply(
                       did = did,
                       sessionId = decision.state?.sessionId ?: -1,
                       reason = "no_mutated_text_payload",
@@ -654,7 +655,7 @@ class AivsRuntimeHook : HostHook {
                   val pending = pendingLowLevelReplacement.get() ?: return
                   pendingLowLevelReplacement.remove()
                   if (param.throwable != null) {
-                    AivsDebugSnapshotStore.reportOfficialReply(
+                    reportOfficialReply(
                       did = pending.did,
                       sessionId = AivsSessionStore.get(pending.did)?.sessionId ?: -1,
                       reason = "host_low_level_method_threw",
@@ -932,7 +933,7 @@ class AivsRuntimeHook : HostHook {
           "replaced=$replacedCount answer=${state.llmAnswer.orEmpty().take(80)}"
       )
     } else if (state != null) {
-      AivsDebugSnapshotStore.reportOfficialReply(
+      reportOfficialReply(
         did = did,
         sessionId = state.sessionId,
         reason = reason,
@@ -1069,7 +1070,7 @@ class AivsRuntimeHook : HostHook {
           persistHistory(consumed)
           return@launch
         }
-        AivsDebugSnapshotStore.reportOfficialReply(
+        reportOfficialReply(
           did = did,
           sessionId = finalState.sessionId,
           reason = "no_mutated_text_payload_after_delay",
@@ -1085,7 +1086,7 @@ class AivsRuntimeHook : HostHook {
         containsBlockedInstruction(instructions) -> "blocked_instruction_after_delay"
         else -> "replacement_not_ready_after_delay"
       }
-      AivsDebugSnapshotStore.reportOfficialReply(
+      reportOfficialReply(
         did = did,
         sessionId = finalState.sessionId,
         reason = reason,
@@ -1188,7 +1189,7 @@ class AivsRuntimeHook : HostHook {
         "no_replaceable_low_level_text_instruction"
       else -> "no_mutated_text_payload_after_delay"
     }
-    AivsDebugSnapshotStore.reportOfficialReply(
+    reportOfficialReply(
       did = did,
       sessionId = finalState.sessionId,
       reason = reason,
@@ -1214,7 +1215,7 @@ class AivsRuntimeHook : HostHook {
       HookLog.i("AIVS original send replayed did=$did reason=$reason")
     }.onFailure { throwable ->
       HookLog.w("AIVS original send replay failed did=$did reason=$reason", throwable)
-      AivsDebugSnapshotStore.reportOfficialReply(
+      reportOfficialReply(
         did = did,
         sessionId = AivsSessionStore.get(did)?.sessionId ?: -1,
         reason = "replay_failed_${throwable.javaClass.simpleName}",
@@ -1652,6 +1653,80 @@ class AivsRuntimeHook : HostHook {
 
   // 用于记录上次对话内容, 防止重复记录
   private var lastContent = ""
+  private var lastOfficialHistoryKey = ""
+  private var lastOfficialHistoryAt = 0L
+
+  /** 官方 reply 放行：更新调试快照，同时落一条历史（覆盖命中与未命中接管规则的对话）。 */
+  private fun reportOfficialReply(
+    did: String,
+    sessionId: Int,
+    reason: String,
+    instructionSummary: String
+  ) {
+    AivsDebugSnapshotStore.reportOfficialReply(did, sessionId, reason, instructionSummary)
+    recordOfficialReplyHistory(did, sessionId, reason, instructionSummary)
+  }
+
+  @Synchronized
+  private fun recordOfficialReplyHistory(
+    did: String,
+    sessionId: Int,
+    reason: String,
+    instructionSummary: String
+  ) {
+    // 回放失败并没有真正下发官方回复，不写入历史。
+    if (reason.startsWith("replay_failed_")) {
+      return
+    }
+    val container = HookRuntimeResolver.resolve() ?: return
+    val state = AivsSessionStore.get(did)
+    val question = state?.finalAsr?.trim().orEmpty()
+    val reply = extractOfficialReplyText(instructionSummary)
+    if (question.isBlank() && reply.isBlank()) {
+      return
+    }
+
+    // 高层/底层 Hook 与延迟回放可能针对同一轮各上报一次，这里按会话+问题+回复去重。
+    val key = "${did}_${sessionId}_${question}_${reply}"
+    val now = System.currentTimeMillis()
+    if (key == lastOfficialHistoryKey && now - lastOfficialHistoryAt < OFFICIAL_HISTORY_DEDUPE_MS) {
+      return
+    }
+    lastOfficialHistoryKey = key
+    lastOfficialHistoryAt = now
+
+    val matchedRule = if (state?.asrBlacklisted == true) state.asrBlacklistRulePreview else ""
+    container.appScope.launch {
+      runCatching {
+        container.officialReplyHistoryRepository.append(
+          OfficialReplyHistoryRecord(
+            question = question,
+            reply = reply,
+            reason = reason,
+            matchedRule = matchedRule,
+            did = did,
+            sessionId = sessionId
+          )
+        )
+      }.onFailure {
+        HookLog.w("AIVS official reply history persist failed did=$did", it)
+      }
+    }
+  }
+
+  /** 从指令摘要中提取朗读文本，摘要形如 Template.Toast{text=xxx}。 */
+  private fun extractOfficialReplyText(summary: String): String {
+    val texts = Regex("text=([^,}\\]]+)")
+      .findAll(summary)
+      .map { it.groupValues[1].trim() }
+      .filter { it.isNotBlank() }
+      .toList()
+    return if (texts.isEmpty()) {
+      summary.take(300)
+    } else {
+      texts.joinToString(" / ").take(1000)
+    }
+  }
 
   private fun persistHistory(state: AivsSessionState) {
     if (state.customCommandHandled) {
@@ -1868,6 +1943,7 @@ class AivsRuntimeHook : HostHook {
     const val INSTRUCTION_CLASS = "com.xiaomi.ai.api.common.Instruction"
     const val POST_BACK_CLASS = "com.xiaomi.ai.api.SpeechRecognizer\$PostBack"
     const val LLM_TIMEOUT_MS = 15_000L
+    const val OFFICIAL_HISTORY_DEDUPE_MS = 30_000L
     const val REPLY_DELAY_TIMEOUT_MS = 6_000L
     const val REPLY_DELAY_POLL_MS = 80L
     const val REPLY_BATCH_GRACE_MS = 160L

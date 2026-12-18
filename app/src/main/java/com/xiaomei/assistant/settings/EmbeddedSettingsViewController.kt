@@ -13,12 +13,14 @@ import android.view.ViewGroup
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import com.xiaomei.assistant.R
 import com.xiaomei.assistant.host.HostSettingsNavigation
 import com.xiaomei.assistant.data.CustomCommandHistoryRecord
+import com.xiaomei.assistant.data.OfficialReplyHistoryRecord
 import com.xiaomei.assistant.homeassistant.HaClient
 import com.xiaomei.assistant.homeassistant.HaEntity
 import com.xiaomei.assistant.model.AivsAsrBlacklistMatcher
@@ -73,7 +75,9 @@ internal class EmbeddedSettingsViewController(
   private val container = FrameLayout(context)
   private val topBar = FrameLayout(context)
   private val titleView = TextView(context)
+  private lateinit var titleLayoutParams: FrameLayout.LayoutParams
   private val backButton = TextView(context)
+  private val topActionButton = ImageView(context)
   private val stack = ArrayList<Page>()
   private var latestLlmConfig = LlmConfig()
 
@@ -402,7 +406,16 @@ internal class EmbeddedSettingsViewController(
     val adapter = SettingsListAdapter()
     val view = createPaddedList(adapter)
     adapter.submitList(listOf(SpacerItem(8), DescriptionItem("正在读取自定义指令..."), SpacerItem(24)))
-    pushPage(Page("自定义指令", view), replace)
+    pushPage(
+      Page(
+        title = "自定义指令",
+        view = view,
+        topActionIcon = R.drawable.ic_history,
+        topActionDescription = "命中历史",
+        topAction = { showCustomCommandHistoryPage() }
+      ),
+      replace
+    )
     renderCustomCommandPage(adapter)
   }
 
@@ -452,16 +465,6 @@ internal class EmbeddedSettingsViewController(
           showHomeAssistantConfigPage {
             renderCustomCommandPage(adapter)
           }
-        }
-      )
-
-      items.add(
-        TextListItem(
-          title = "命中历史",
-          summary = "查看自定义指令的命中与返回结果",
-          divider = false
-        ) {
-          showCustomCommandHistoryPage()
         }
       )
 
@@ -1243,8 +1246,38 @@ internal class EmbeddedSettingsViewController(
     val adapter = SettingsListAdapter()
     val view = createPaddedList(adapter)
     adapter.submitList(listOf(SpacerItem(8), DescriptionItem("正在读取命中历史..."), SpacerItem(24)))
-    pushPage(Page("命中历史", view), replace)
+    pushPage(
+      Page(
+        title = "命中历史",
+        view = view,
+        topActionIcon = R.drawable.ic_delete,
+        topActionDescription = "清空历史",
+        topAction = { confirmClearCustomCommandHistory(adapter) }
+      ),
+      replace
+    )
     renderCustomCommandHistoryPage(adapter)
+  }
+
+  private fun confirmClearCustomCommandHistory(adapter: SettingsListAdapter) {
+    scope.launch {
+      val current = runtime.customCommandHistoryRepository.records()
+      if (current.isEmpty()) {
+        Toast.makeText(context, "暂无命中记录", Toast.LENGTH_SHORT).show()
+        return@launch
+      }
+      AlertDialog.Builder(context)
+        .setTitle("清空历史")
+        .setMessage("将删除全部命中记录, 无法恢复。")
+        .setPositiveButton("清空") { _, _ ->
+          scope.launch {
+            runtime.customCommandHistoryRepository.clear()
+            renderCustomCommandHistoryPage(adapter)
+          }
+        }
+        .setNegativeButton("取消", null)
+        .show()
+    }
   }
 
   private fun renderCustomCommandHistoryPage(adapter: SettingsListAdapter) {
@@ -1277,26 +1310,6 @@ internal class EmbeddedSettingsViewController(
             }
           )
         }
-        items.add(SpacerItem(12))
-        items.add(
-          TextListItem(
-            title = "清空历史",
-            summary = "删除全部命中记录",
-            divider = false
-          ) {
-            AlertDialog.Builder(context)
-              .setTitle("清空历史")
-              .setMessage("将删除全部命中记录, 无法恢复。")
-              .setPositiveButton("清空") { _, _ ->
-                scope.launch {
-                  runtime.customCommandHistoryRepository.clear()
-                  renderCustomCommandHistoryPage(adapter)
-                }
-              }
-              .setNegativeButton("取消", null)
-              .show()
-          }
-        )
       }
 
       items.add(SpacerItem(24))
@@ -1330,8 +1343,134 @@ internal class EmbeddedSettingsViewController(
     val adapter = SettingsListAdapter()
     val view = createPaddedList(adapter)
     adapter.submitList(listOf(SpacerItem(8), DescriptionItem("正在读取接管规则..."), SpacerItem(24)))
-    pushPage(Page("接管规则", view), replace)
+    pushPage(
+      Page(
+        title = "接管规则",
+        view = view,
+        topActionIcon = R.drawable.ic_history,
+        topActionDescription = "官方回复历史",
+        topAction = { showOfficialReplyHistoryPage() }
+      ),
+      replace
+    )
     renderAivsRulesPage(adapter)
+  }
+
+  private fun showOfficialReplyHistoryPage(replace: Boolean = false) {
+    val adapter = SettingsListAdapter()
+    val view = createPaddedList(adapter)
+    adapter.submitList(listOf(SpacerItem(8), DescriptionItem("正在读取官方回复历史..."), SpacerItem(24)))
+    pushPage(
+      Page(
+        title = "官方回复历史",
+        view = view,
+        topActionIcon = R.drawable.ic_delete,
+        topActionDescription = "清空官方回复历史",
+        topAction = { confirmClearOfficialReplyHistory(adapter) }
+      ),
+      replace
+    )
+    renderOfficialReplyHistoryPage(adapter)
+  }
+
+  private fun confirmClearOfficialReplyHistory(adapter: SettingsListAdapter) {
+    scope.launch {
+      val current = runtime.officialReplyHistoryRepository.records()
+      if (current.isEmpty()) {
+        Toast.makeText(context, "暂无官方回复记录", Toast.LENGTH_SHORT).show()
+        return@launch
+      }
+      AlertDialog.Builder(context)
+        .setTitle("清空官方回复历史")
+        .setMessage("将删除全部走官方的对话记录, 无法恢复。")
+        .setPositiveButton("清空") { _, _ ->
+          scope.launch {
+            runtime.officialReplyHistoryRepository.clear()
+            renderOfficialReplyHistoryPage(adapter)
+          }
+        }
+        .setNegativeButton("取消", null)
+        .show()
+    }
+  }
+
+  private fun renderOfficialReplyHistoryPage(adapter: SettingsListAdapter) {
+    scope.launch {
+      val records = runtime.officialReplyHistoryRepository.records()
+      val items = ArrayList<SettingsListItem>()
+      items.add(SpacerItem(8))
+      items.add(DescriptionItem("包含命中接管规则放行的对话，以及未命中规则但 LLM 未接管、回退官方的对话"))
+
+      if (records.isEmpty()) {
+        items.add(DescriptionItem("暂无官方回复记录"))
+      } else {
+        items.add(HeaderItem("最近 ${records.size} 条"))
+        records.forEachIndexed { index, record ->
+          val hitRule = record.matchedRule.isNotBlank()
+          items.add(
+            TextListItem(
+              title = record.question.ifBlank { "（无语音输入）" },
+              summary = buildString {
+                append(if (hitRule) "命中接管规则" else "未命中接管规则")
+                append(" · ")
+                append(officialReplyReasonLabel(record.reason))
+                if (hitRule) {
+                  append("\n规则: ${record.matchedRule}")
+                }
+                append("\n官方回复: ${record.reply.ifBlank { "无" }}")
+              },
+              value = formatTimestamp(record.createdAt, "MM-dd HH:mm"),
+              divider = index != records.lastIndex
+            ) {
+              showOfficialReplyRecordActions(record) {
+                renderOfficialReplyHistoryPage(adapter)
+              }
+            }
+          )
+        }
+      }
+
+      items.add(SpacerItem(24))
+      adapter.submitList(items)
+    }
+  }
+
+  private fun showOfficialReplyRecordActions(
+    record: OfficialReplyHistoryRecord,
+    onChanged: () -> Unit
+  ) {
+    AlertDialog.Builder(context)
+      .setTitle(record.question.ifBlank { "官方回复记录" })
+      .setMessage(
+        buildString {
+          append("用户: ${record.question.ifBlank { "无" }}\n")
+          append("官方回复: ${record.reply.ifBlank { "无" }}\n")
+          append("原因: ${officialReplyReasonLabel(record.reason)}\n")
+          if (record.matchedRule.isNotBlank()) {
+            append("命中规则: ${record.matchedRule}\n")
+          }
+          append("时间: ${formatTimestamp(record.createdAt)}")
+        }
+      )
+      .setPositiveButton("删除这条") { _, _ ->
+        scope.launch {
+          runtime.officialReplyHistoryRepository.delete(record.id)
+          onChanged()
+        }
+      }
+      .setNegativeButton("关闭", null)
+      .show()
+  }
+
+  private fun officialReplyReasonLabel(reason: String): String = when {
+    reason == "asr_blacklist" -> "规则放行"
+    reason.startsWith("llm_") -> "LLM 未接管，回退官方"
+    reason.contains("no_mutated_text_payload") || reason.contains("no_replaceable") -> "无可替换文本"
+    reason.startsWith("blocked_") -> "指令被拦截"
+    reason.startsWith("already_replaced") -> "已替换过"
+    reason == "host_method_threw" || reason == "host_low_level_method_threw" -> "宿主异常"
+    reason.isBlank() -> "未知"
+    else -> reason
   }
 
   private fun renderAivsRulesPage(adapter: SettingsListAdapter) {
@@ -1490,6 +1629,19 @@ internal class EmbeddedSettingsViewController(
     container.addView(page.view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     titleView.text = page.title
     backButton.visibility = View.VISIBLE
+
+    val hasTopAction = page.topActionIcon != null && page.topAction != null
+    topActionButton.visibility = if (hasTopAction) View.VISIBLE else View.GONE
+    if (hasTopAction) {
+      topActionButton.setImageResource(page.topActionIcon!!)
+      topActionButton.contentDescription = page.topActionDescription
+      topActionButton.setOnClickListener { page.topAction?.invoke() }
+    } else {
+      topActionButton.setOnClickListener(null)
+    }
+    titleLayoutParams.marginEnd = if (hasTopAction) context.dp(70) else context.dp(21)
+    titleView.layoutParams = titleLayoutParams
+
     page.onVisible?.invoke()
   }
 
@@ -1533,12 +1685,26 @@ internal class EmbeddedSettingsViewController(
     titleView.apply {
       applyTopBarTextStyle(gravity = Gravity.CENTER_VERTICAL, textSizeSp = 20f)
     }
+    titleLayoutParams = FrameLayout.LayoutParams(
+      ViewGroup.LayoutParams.MATCH_PARENT,
+      context.dp(56),
+      Gravity.BOTTOM
+    ).apply {
+      marginStart = context.dp(56)
+      marginEnd = context.dp(21)
+    }
+    topBar.addView(titleView, titleLayoutParams)
+
+    topActionButton.apply {
+      visibility = View.GONE
+      isClickable = true
+      isFocusable = true
+      scaleType = ImageView.ScaleType.CENTER_INSIDE
+      setPadding(context.dp(14), context.dp(14), context.dp(14), context.dp(14))
+    }
     topBar.addView(
-      titleView,
-      FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, context.dp(56), Gravity.BOTTOM).apply {
-        marginStart = context.dp(56)
-        marginEnd = context.dp(21)
-      }
+      topActionButton,
+      FrameLayout.LayoutParams(context.dp(56), context.dp(56), Gravity.END or Gravity.BOTTOM)
     )
   }
 
@@ -2004,6 +2170,9 @@ internal class EmbeddedSettingsViewController(
   private data class Page(
     val title: String,
     val view: View,
-    val onVisible: (() -> Unit)? = null
+    val onVisible: (() -> Unit)? = null,
+    val topActionIcon: Int? = null,
+    val topActionDescription: String = "",
+    val topAction: (() -> Unit)? = null
   )
 }
